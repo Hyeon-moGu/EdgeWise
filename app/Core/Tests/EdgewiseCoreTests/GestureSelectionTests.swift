@@ -3,21 +3,31 @@ import XCTest
 
 final class GestureSelectionTests: XCTestCase {
   private let replies = ["tile-0", "tile-1", "tile-2", "tile-3"]
-  private let buttons = ["rail-help", "rail-listen", "rail-more"]
+  /// The way out under the tiles ("None of these"): opens other choices, says nothing.
+  private let wayOut = "ladder-none"
 
   /// A yes-or-no question on screen: the first tile says yes, the second says no.
   private func yesNoQuestion() -> GestureSelection {
     var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: replies + buttons, replyCount: 4, yes: "tile-0", no: "tile-1"),
-                         at: 0)
+    selection.setTargets(.init(ids: replies + [wayOut], replyCount: 4, yes: "tile-0",
+                               no: "tile-1", immediate: [wayOut]), at: 0)
     return selection
   }
 
   /// Any other remark: replies are offered one at a time.
   private func otherRemark() -> GestureSelection {
     var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: replies + buttons, replyCount: 4), at: 0)
+    selection.setTargets(.init(ids: replies + [wayOut], replyCount: 4, immediate: [wayOut]),
+                         at: 0)
     return selection
+  }
+
+  /// Answers "not yes" and then "not no" to the yes-or-no question.
+  private func answerNeither(_ selection: inout GestureSelection) {
+    _ = selection.handle(.yes, at: 5)
+    _ = selection.handle(.no, at: 5.5)          // not yes
+    _ = selection.handle(.no, at: 7)
+    _ = selection.handle(.yes, at: 7.5)         // not no
   }
 
   // MARK: - A yes-or-no question
@@ -73,34 +83,27 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.tick(at: 11.2), [.select("tile-3")])
   }
 
-  func testAfterNeitherYesAndNoComeBackBeforeTheButtons() {
-    // Getting back to "yes" must not mean stepping past Help.
+  func testAfterNeitherYesAndNoAreNotOfferedAgain() {
+    // "Not yes and not no" was the answer: a nod must not say either of them now.
     var selection = yesNoQuestion()
-    _ = selection.handle(.yes, at: 5)
-    _ = selection.handle(.no, at: 5.5)
-    _ = selection.handle(.no, at: 7)
-    _ = selection.handle(.yes, at: 7.5)
+    answerNeither(&selection)
     var seen: [String?] = [selection.offered]
     var time = 9.0
-    for _ in 0 ..< 6 {
+    for _ in 0 ..< 5 {
       _ = selection.handle(.no, at: time)
       seen.append(selection.offered)
       time += 1
     }
-    XCTAssertEqual(seen, ["tile-2", "tile-3", "tile-0", "tile-1", "rail-help", "rail-listen",
-                          "rail-more"])
+    XCTAssertEqual(seen, ["tile-2", "tile-3", wayOut, "tile-2", "tile-3", wayOut])
   }
 
   func testANewQuestionGoesBackToAnsweringDirectly() {
     var selection = yesNoQuestion()
-    _ = selection.handle(.yes, at: 5)
-    _ = selection.handle(.no, at: 5.5)
-    _ = selection.handle(.no, at: 7)
-    _ = selection.handle(.yes, at: 7.5)
+    answerNeither(&selection)
     XCTAssertFalse(selection.answersDirectly)
     // New words in the tiles are new targets.
-    selection.setTargets(.init(ids: ["tile-0b", "tile-1b"] + buttons, replyCount: 2,
-                               yes: "tile-0b", no: "tile-1b"), at: 20)
+    selection.setTargets(.init(ids: ["tile-0b", "tile-1b", wayOut], replyCount: 2,
+                               yes: "tile-0b", no: "tile-1b", immediate: [wayOut]), at: 20)
     XCTAssertTrue(selection.answersDirectly)
   }
 
@@ -116,12 +119,23 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.tick(at: 8.2), [.select("tile-2")])
   }
 
-  func testAfterTheLastOneTheFirstIsOfferedAgain() {
+  func testAfterTheWayOutTheFirstIsOfferedAgain() {
     var selection = otherRemark()
+    var seen: [String?] = [selection.offered]
     var time = 5.0
-    for _ in replies + buttons {
+    for _ in 0 ..< 5 {
       _ = selection.handle(.no, at: time)
+      seen.append(selection.offered)
       time += 1
+    }
+    XCTAssertEqual(seen, ["tile-0", "tile-1", "tile-2", "tile-3", wayOut, "tile-0"])
+  }
+
+  func testNothingMovesByItself() {
+    // The user takes as long as they need to read: the offer waits for a signal.
+    var selection = otherRemark()
+    for time in stride(from: 0.0, through: 120, by: 0.5) {
+      XCTAssertEqual(selection.tick(at: time), [])
     }
     XCTAssertEqual(selection.offered, "tile-0")
   }
@@ -131,7 +145,46 @@ final class GestureSelectionTests: XCTestCase {
     _ = selection.handle(.yes, at: 5)
     XCTAssertEqual(selection.handle(.no, at: 5.5), [.cancelled])
     XCTAssertEqual(selection.offered, "tile-0")
-    XCTAssertEqual(selection.tick(at: 9), [])
+    XCTAssertEqual(selection.tick(at: 30), [])
+    XCTAssertEqual(selection.offered, "tile-0")
+    // The next shake moves on as usual.
+    XCTAssertEqual(selection.handle(.no, at: 31), [.offered("tile-1")])
+  }
+
+  func testTheWayOutIsChosenAtOnce() {
+    // Opening other choices says nothing aloud, so there is no countdown to sit through.
+    var selection = otherRemark()
+    for time in [5.0, 6, 7, 8] { _ = selection.handle(.no, at: time) }
+    XCTAssertEqual(selection.offered, wayOut)
+    XCTAssertEqual(selection.handle(.yes, at: 9), [.select(wayOut)])
+    XCTAssertNil(selection.pending)
+    // A second bob of the same nod does not choose again.
+    XCTAssertEqual(selection.handle(.yes, at: 9.3), [])
+    XCTAssertEqual(selection.tick(at: 12), [])
+  }
+
+  func testANodNeverSaysTheNoReply() {
+    // The model left the yes slot unusable, so the question cannot be answered directly. The
+    // no reply is still there, and a nod ("yes, say this") must never say it.
+    var selection = GestureSelection(confirmDelay: 1.2)
+    selection.setTargets(.init(ids: ["tile-1", "tile-2", "tile-3", wayOut], replyCount: 3,
+                               yes: "tile-0", no: "tile-1", immediate: [wayOut]), at: 0)
+    XCTAssertFalse(selection.answersDirectly)
+    var seen: [String?] = [selection.offered]
+    var time = 5.0
+    for _ in 0 ..< 4 {
+      _ = selection.handle(.no, at: time)
+      seen.append(selection.offered)
+      time += 1
+    }
+    XCTAssertEqual(seen, ["tile-2", "tile-3", wayOut, "tile-2", "tile-3"])
+  }
+
+  func testAYesOrNoQuestionOffersNothingOneAtATime() {
+    var selection = yesNoQuestion()
+    XCTAssertNil(selection.offered)
+    XCTAssertEqual(selection.tick(at: 10), [])
+    XCTAssertNil(selection.offered)
   }
 
   func testWithOnlyOneOfYesAndNoRepliesAreOfferedOneAtATime() {
@@ -143,13 +196,32 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.offered, "tile-0")
   }
 
+  // MARK: - A list of other choices
+
+  func testInAListOfChoicesOnlyWhatSpeaksWaits() {
+    // After "None of these": other replies, a request for a yes-or-no question, saved
+    // phrases, Help, and back. Asking for a question and Help are said aloud.
+    let list = ["menu-different", "menu-yesno", "menu-phrases", "menu-help", wayOut]
+    var selection = GestureSelection(confirmDelay: 1.2)
+    selection.setTargets(.init(ids: list, replyCount: 4,
+                               immediate: ["menu-different", "menu-phrases", wayOut]), at: 0)
+    XCTAssertEqual(selection.offered, "menu-different")
+    XCTAssertEqual(selection.handle(.no, at: 5), [.offered("menu-yesno")])
+    XCTAssertEqual(selection.handle(.yes, at: 6), [.armed("menu-yesno")])
+    XCTAssertEqual(selection.tick(at: 7.2), [.select("menu-yesno")])
+
+    var other = GestureSelection(confirmDelay: 1.2)
+    other.setTargets(.init(ids: list, replyCount: 4,
+                           immediate: ["menu-different", "menu-phrases", wayOut]), at: 0)
+    XCTAssertEqual(other.handle(.yes, at: 5), [.select("menu-different")])
+  }
+
   // MARK: - Nothing to answer
 
   func testWithNoRepliesOnScreenANodDoesNothing() {
-    // The user has just spoken; only the buttons are left and Help is the first of them.
-    // A nod made out of habit must not call for help.
+    // The user has just spoken. A nod made out of habit must do nothing.
     var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: buttons, replyCount: 0), at: 0)
+    selection.setTargets(.init(ids: [wayOut], replyCount: 0, immediate: [wayOut]), at: 0)
     XCTAssertNil(selection.offered)
     XCTAssertEqual(selection.handle(.yes, at: 5), [])
     XCTAssertEqual(selection.handle(.yes, at: 6), [])
@@ -157,13 +229,11 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertNil(selection.pending)
   }
 
-  func testWithNoRepliesAShakeStartsGoingThroughTheButtons() {
+  func testWithNoRepliesAShakeOffersTheWayOut() {
     var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: buttons, replyCount: 0), at: 0)
-    XCTAssertEqual(selection.handle(.no, at: 5), [.offered("rail-help")])
-    XCTAssertEqual(selection.handle(.no, at: 6), [.offered("rail-listen")])
-    XCTAssertEqual(selection.handle(.yes, at: 7), [.armed("rail-listen")])
-    XCTAssertEqual(selection.tick(at: 8.2), [.select("rail-listen")])
+    selection.setTargets(.init(ids: [wayOut], replyCount: 0, immediate: [wayOut]), at: 0)
+    XCTAssertEqual(selection.handle(.no, at: 5), [.offered(wayOut)])
+    XCTAssertEqual(selection.handle(.yes, at: 6), [.select(wayOut)])
   }
 
   // MARK: - Safety
@@ -236,11 +306,11 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.handle(.blink, at: 8.7), [.cancelled, .offered("tile-3")])
   }
 
-  func testWithNoRepliesABlinkStartsGoingThroughTheButtons() {
+  func testWithNoRepliesABlinkOffersTheWayOut() {
     // Blinks have no separate "no", so the first blink only shows what is on offer.
     var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: buttons, replyCount: 0), at: 0)
-    XCTAssertEqual(selection.handle(.blink, at: 5), [.offered("rail-help")])
+    selection.setTargets(.init(ids: [wayOut], replyCount: 0, immediate: [wayOut]), at: 0)
+    XCTAssertEqual(selection.handle(.blink, at: 5), [.offered(wayOut)])
     XCTAssertNil(selection.pending)
   }
 }

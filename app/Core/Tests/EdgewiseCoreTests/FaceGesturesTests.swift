@@ -143,6 +143,45 @@ final class HeadGestureTests: XCTestCase {
     XCTAssertEqual(motion.gestures(), [.shake])
   }
 
+  func testAVigorousShakeOffCentreIsOneNo() {
+    // Recorded on a device: about four seconds of shaking 35 to 45 degrees, centred well to
+    // one side of where the head rested. One "no", not three.
+    var motion = Motion()
+    motion.hold(1)
+    motion.move(yaw: -9, over: 0.3)
+    motion.hold(0.5)
+    for (target, seconds) in [(26.0, 0.42), (-18, 0.45), (16, 0.78), (-21, 0.37), (18, 0.28),
+                              (-17, 0.32), (20, 1.0), (-19, 0.35), (19, 0.25), (-20, 0.33),
+                              (26, 0.25), (-24, 0.4), (1, 0.35)] {
+      motion.move(yaw: target, over: seconds)
+    }
+    motion.hold(1.5)
+    XCTAssertEqual(motion.gestures(), [.shake])
+  }
+
+  func testASlowDeliberateNodThatOvershootsOnTheWayUpCounts() {
+    // Recorded on a device: down 10 degrees in 0.3 s, then up 24 in 0.8 s, past where it
+    // started, then back.
+    var motion = Motion()
+    motion.hold(1)
+    motion.move(pitch: -10, over: 0.32)
+    motion.move(pitch: 14, over: 0.83)
+    motion.move(pitch: 0, over: 0.58)
+    motion.hold(1)
+    XCTAssertEqual(motion.gestures(), [.nod])
+  }
+
+  func testLookingDownAtTheScreenAndPausingIsNotANod() {
+    // Down to the lower tiles, a moment's look, back up.
+    var motion = Motion()
+    motion.hold(1)
+    motion.move(pitch: -12, over: 0.3)
+    motion.hold(0.6)
+    motion.move(pitch: 0, over: 0.3)
+    motion.hold(1)
+    XCTAssertEqual(motion.gestures(), [])
+  }
+
   func testABigTurnThatOvershootsOnTheWayBackIsNotAShake() {
     // Turning 30 degrees to look at someone, and swinging a little past centre coming back.
     var motion = Motion()

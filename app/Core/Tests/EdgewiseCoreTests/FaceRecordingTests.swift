@@ -59,7 +59,7 @@ final class RecordedFaceTests: XCTestCase {
     print(String(format: "[replay] head moved over %.0f° up-down and %.0f° left-right",
                  summary.pitchRange, summary.yawRange))
 
-    for degrees in [3.0, 5, 7, 9, 11] {
+    for degrees in [4.0, 6, 8, 10, 12] {
       let found = FaceRecording.headGestures(in: samples, thresholdDegrees: degrees)
       let nods = found.filter { $0.gesture == .nod }.count
       let line = found.map { String(format: "%@ %.1fs", $0.gesture == .nod ? "nod" : "shake", $0.time) }
@@ -71,14 +71,26 @@ final class RecordedFaceTests: XCTestCase {
     print("[replay] deliberate blinks: \(blinks.count)  "
       + blinks.map { String(format: "%.1fs", $0) }.joined(separator: ", "))
 
-    // The whole path, as if a yes-or-no question were on screen the whole time.
-    var processor = FaceSignalProcessor(method: .nodShake, confirmDelay: 1.6)
-    processor.setTargets(.init(ids: ["YES", "NO", "ask", "unsure", "help"], replyCount: 4,
-                               yes: "YES", no: "NO"))
+    // The whole path, as if a yes-or-no question were on screen the whole time, and then as
+    // if some other remark were: one reply offered at a time, then "None of these".
     let start = samples.first?.time ?? 0
-    for sample in samples {
-      for event in processor.process(sample, open: true).events {
-        print(String(format: "[replay] %6.1fs  %@", sample.time - start, String(describing: event)))
+    let screens: [(String, GestureSelection.Targets)] = [
+      ("yes-or-no", .init(ids: ["YES", "NO", "ask", "unsure", "none"], replyCount: 4,
+                          yes: "YES", no: "NO", immediate: ["none"])),
+      ("one at a time", .init(ids: ["first", "second", "ask", "other", "none"], replyCount: 4,
+                              immediate: ["none"])),
+    ]
+    for (name, targets) in screens {
+      print("[replay] as \(name):")
+      var processor = FaceSignalProcessor(method: .nodShake, confirmDelay: 1.6)
+      processor.setTargets(targets)
+      for sample in samples {
+        for event in processor.process(sample, open: true).events {
+          print(String(format: "[replay] %6.1fs  %@", sample.time - start,
+                       String(describing: event)))
+          // A choice was made: the next remark puts the same screen up again.
+          if case .select = event { processor.setTargets(.init()); processor.setTargets(targets) }
+        }
       }
     }
   }

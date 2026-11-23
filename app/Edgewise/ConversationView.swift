@@ -15,6 +15,8 @@ struct ConversationView: View {
   @State private var choosingMore = false
   /// The page of saved phrases on screen, or nil when the board is closed.
   @State private var phrasePage: Int?
+  /// True while the choices behind "None of these" fill the tiles (nod and shake only).
+  @State private var handsFreeMenu = false
   @AppStorage("acknowledgedPhotoCloud") private var acknowledgedPhotoCloud = false
   /// False until the introduction has been finished once; Access can set it back.
   @AppStorage("hasOnboarded") private var hasOnboarded = false
@@ -44,6 +46,7 @@ struct ConversationView: View {
           topBar
           conversationCard
           tiles
+          if usesLadder { ladderBar }
           actionBar
         }
       } else {
@@ -52,6 +55,7 @@ struct ConversationView: View {
             topBar
             conversationCard
             tiles
+            if usesLadder { ladderBar }
           }
           actionRail
         }
@@ -64,6 +68,13 @@ struct ConversationView: View {
     .animation(.snappy(duration: 0.22), value: model.isThinking)
     .animation(.snappy(duration: 0.22), value: choosingMore)
     .animation(.snappy(duration: 0.22), value: phrasePage)
+    .animation(.snappy(duration: 0.22), value: handsFreeMenu)
+  }
+
+  /// Nods and shakes go through what is in the middle of the screen one item at a time,
+  /// with a bar under the tiles as the way out, and never through the buttons at the side.
+  private var usesLadder: Bool {
+    model.access.isEnabled && model.access.method.usesFace
   }
 
   /// True while a sheet, the camera or the introduction covers the conversation.
@@ -75,7 +86,17 @@ struct ConversationView: View {
   /// stop moving the highlight while something covers the screen.
   private var scanned: some View {
     layout
-      .onChange(of: model.replies) { choosingMore = false }
+      .onChange(of: model.replies) {
+        choosingMore = false
+        handsFreeMenu = false
+        #if DEBUG
+          // The design capture of the list puts its replies on screen after it opens.
+          if Snapshot.requested == "menu" { handsFreeMenu = true }
+        #endif
+      }
+      .onChange(of: usesLadder) { _, on in
+        if !on { handsFreeMenu = false }
+      }
       .onAppear(perform: prepare)
       .onChange(of: scanKey) { _, _ in syncScanTargets() }
       .onChange(of: isCovered) { _, covered in model.access.setPaused(covered) }
@@ -159,6 +180,7 @@ struct ConversationView: View {
         // Design-review screens show the app as it is in use, not the introduction.
         if name == "phrases" { phrasePage = 0 }
         if name == "more" { choosingMore = true }
+        if name == "menu" { handsFreeMenu = true }
         if name == "memory" || name == "activity" { sheet = .memory }
         if name == "access" { sheet = .access }
         if name.hasPrefix("onboarding-") { showOnboarding = true }
@@ -187,9 +209,12 @@ struct ConversationView: View {
                 refreshing: model.isThinking && model.keepsTilesWhileThinking,
                 compact: compact)
       if model.access.isEnabled, !compact {
-        StatusChip(text: faceNotice ?? accessHint,
-                   symbol: faceNotice == nil ? "dot.viewfinder" : "exclamationmark.triangle.fill",
-                   tint: faceNotice == nil ? Theme.scan : .orange)
+        StatusChip(text: faceNotice ?? signalFeedback ?? accessHint,
+                   symbol: faceNotice != nil ? "exclamationmark.triangle.fill"
+                     : signalFeedback != nil ? feedbackSymbol : "dot.viewfinder",
+                   tint: faceNotice != nil ? .orange
+                     : signalFeedback != nil ? feedbackTint : Theme.scan)
+          .animation(.easeOut(duration: 0.12), value: model.access.feedback)
       }
       Spacer(minLength: 8)
       Button {
@@ -394,7 +419,9 @@ struct ConversationView: View {
 
   @ViewBuilder
   private var tiles: some View {
-    if let page = phrasePage {
+    if handsFreeMenu {
+      menuBoard
+    } else if let page = phrasePage {
       phraseBoard(page: page)
     } else if waitingForThem {
       // One quiet panel instead of four empty tiles, so there is nothing to mis-select.
@@ -414,6 +441,46 @@ struct ConversationView: View {
         }
       }
       .frame(maxHeight: .infinity)
+      .overlay { calibrationOverlay(gap: gap) }
+    }
+  }
+
+  /// Setting up pointing: a ring over one corner tile at a time, to face and nod at.
+  @ViewBuilder
+  private func calibrationOverlay(gap: CGFloat) -> some View {
+    if let corner = model.access.calibrationTile {
+      GeometryReader { proxy in
+        let width = (proxy.size.width - gap) / 2
+        let height = (proxy.size.height - gap) / 2
+        let x = corner % 2 == 0 ? width / 2 : width + gap + width / 2
+        let y = corner < 2 ? height / 2 : height + gap + height / 2
+        ZStack {
+          RoundedRectangle(cornerRadius: Theme.tileRadius)
+            .fill(Theme.background.opacity(0.92))
+          VStack(spacing: 14) {
+            ZStack {
+              Circle().strokeBorder(Theme.scan, lineWidth: 10)
+              Circle().fill(Theme.scan).frame(width: 22, height: 22)
+            }
+            .frame(width: 120, height: 120)
+            Text(corner == 0 ? "1 of 2: turn your face toward this corner, then nod"
+                 : "2 of 2: now this corner, then nod")
+              .font(.title3.weight(.bold))
+              .multilineTextAlignment(.center)
+            if let problem = model.access.calibrationProblem {
+              Text(problem)
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
+            }
+            Button("Cancel") { model.access.cancelCalibration() }
+              .buttonStyle(.bordered)
+          }
+          .frame(width: min(width, 360))
+          .position(x: x, y: y)
+        }
+      }
+      .transition(.opacity)
     }
   }
 
@@ -424,17 +491,19 @@ struct ConversationView: View {
     let pending = model.access.pendingID == id
     switch slot {
     case let .reply(reply):
-      ReplyTile(reply: reply, compact: compact, signal: signalName(for: reply)) {
+      ReplyTile(reply: reply, compact: compact, signal: signalName(for: reply, id: id)) {
         model.choose(reply)
       }
       .modifier(ScanFocus(focused: focused, pending: pending, radius: Theme.tileRadius))
+      .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     case let .more(intent):
-      MoreTile(intent: intent, compact: compact) {
+      MoreTile(intent: intent, compact: compact, signal: offerSignal(for: id)) {
         choosingMore = false
         model.steer(intent)
       }
       .modifier(ScanFocus(focused: focused, pending: pending, radius: Theme.tileRadius))
+      .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
     case let .thinking(role):
       TileSurface(tint: Theme.tint(for: role), strength: 0.06)
         .overlay { ProgressView().controlSize(.large).tint(Theme.tint(for: role)) }
@@ -480,16 +549,18 @@ struct ConversationView: View {
           ForEach(0 ..< columns, id: \.self) { column in
             let index = row * columns + column
             if index < layout.items.count {
+              let id = phraseID(index, layout.items[index])
               ReplyTile(reply: Reply(text: layout.items[index]), compact: compact,
-                        phrase: true) {
+                        phrase: true, signal: offerSignal(for: id)) {
                 phrasePage = nil
                 model.speakPhrase(layout.items[index])
               }
               .modifier(ScanFocus(
-                focused: model.access.focusID == phraseID(index, layout.items[index]),
-                pending: model.access.pendingID == phraseID(index, layout.items[index]),
+                focused: model.access.focusID == id,
+                pending: model.access.pendingID == id,
                 radius: Theme.tileRadius
               ))
+              .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
             } else if layout.needsPaging, index == rows * columns - 1 {
               PageTile(page: layout.current + 1, of: layout.pages, compact: compact) {
                 phrasePage = (layout.current + 1) % layout.pages
@@ -497,6 +568,7 @@ struct ConversationView: View {
               .modifier(ScanFocus(focused: model.access.focusID == "phrase-page",
                                   pending: model.access.pendingID == "phrase-page",
                                   radius: Theme.tileRadius))
+              .opacity(dimmed("phrase-page") ? Self.dimmedOpacity : 1)
             } else {
               TileSurface(tint: .secondary, strength: 0.04)
             }
@@ -507,18 +579,156 @@ struct ConversationView: View {
     .frame(maxHeight: .infinity)
   }
 
+  // MARK: - Other choices (hands-free)
+
+  /// What "None of these" opens, for someone answering with nods and shakes when none of the
+  /// replies fits. Asking for a yes-or-no question is what ICU nurses are taught to do with a
+  /// patient whose answers are nods: turn the question into ones a nod can answer.
+  private enum MenuItem: String, CaseIterable {
+    case different, yesNo, phrases, help
+
+    static let askForYesNo = "Please ask me a yes-or-no question."
+
+    var id: String { "menu-\(rawValue)" }
+
+    var title: String {
+      switch self {
+      case .different: "Different replies"
+      case .yesNo: "“\(Self.askForYesNo)”"
+      case .phrases: "My phrases"
+      case .help: "Help"
+      }
+    }
+
+    var symbol: String {
+      switch self {
+      case .different: "arrow.triangle.2.circlepath"
+      case .yesNo: "questionmark.bubble.fill"
+      case .phrases: "star.fill"
+      case .help: "bell.fill"
+      }
+    }
+
+    var tint: Color {
+      switch self {
+      case .different: Theme.tint(for: .neither)
+      case .yesNo: Theme.tint(for: .ask)
+      case .phrases: Theme.tint(for: nil)
+      case .help: Theme.alert
+      }
+    }
+
+    /// False for the ones that only change the screen.
+    var speaks: Bool { self == .yesNo || self == .help }
+  }
+
+  private func menuEnabled(_ item: MenuItem) -> Bool {
+    item == .different ? model.canAskForMore : true
+  }
+
+  private func runMenu(_ item: MenuItem) {
+    handsFreeMenu = false
+    switch item {
+    case .different: model.regenerate()
+    case .yesNo: model.speakPhrase(MenuItem.askForYesNo)
+    case .phrases: phrasePage = 0
+    case .help: model.callForHelp()
+    }
+  }
+
+  private var menuBoard: some View {
+    let gap: CGFloat = compact ? 10 : 16
+    let items = MenuItem.allCases
+    return Grid(horizontalSpacing: gap, verticalSpacing: gap) {
+      ForEach(0 ..< 2, id: \.self) { row in
+        GridRow {
+          ForEach(0 ..< 2, id: \.self) { column in
+            let item = items[row * 2 + column]
+            let enabled = menuEnabled(item)
+            OptionTile(title: item.title, symbol: item.symbol, tint: item.tint,
+                       compact: compact, signal: offerSignal(for: item.id)) {
+              runMenu(item)
+            }
+            .disabled(!enabled)
+            .modifier(ScanFocus(focused: model.access.focusID == item.id,
+                                pending: model.access.pendingID == item.id,
+                                radius: Theme.tileRadius))
+            .opacity(!enabled ? 0.3 : dimmed(item.id) ? Self.dimmedOpacity : 1)
+          }
+        }
+      }
+    }
+    .frame(maxHeight: .infinity)
+  }
+
+  // MARK: - The way out (hands-free)
+
+  private static let ladderBarID = "ladder-none"
+
+  private var ladderBarGoesBack: Bool { handsFreeMenu || phrasePage != nil }
+
+  private var ladderBarTitle: String {
+    if ladderBarGoesBack { return "Back to replies" }
+    return waitingForThem ? "Other choices" : "None of these"
+  }
+
+  private func ladderBarAction() {
+    if ladderBarGoesBack {
+      handsFreeMenu = false
+      phrasePage = nil
+    } else {
+      choosingMore = false
+      handsFreeMenu = true
+    }
+  }
+
+  /// Under the tiles, always in the same place: after the last reply, the way out.
+  private var ladderBar: some View {
+    let id = Self.ladderBarID
+    let radius: CGFloat = compact ? 16 : 20
+    let tint = Theme.tint(for: nil)
+    return Button(action: ladderBarAction) {
+      HStack(spacing: 10) {
+        Image(systemName: ladderBarGoesBack ? "arrow.uturn.backward" : "ellipsis.circle")
+        Text(ladderBarTitle)
+        Spacer(minLength: 8)
+        if let signal = offerSignal(for: id) {
+          SignalBadge(text: signal, tint: tint, compact: compact)
+        }
+      }
+      .font(.system(size: compact ? 17 : 22, weight: .semibold))
+      .foregroundStyle(tint)
+      .padding(.horizontal, compact ? 14 : 22)
+      .frame(maxWidth: .infinity, minHeight: compact ? 48 : 64)
+      .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: radius))
+      .contentShape(RoundedRectangle(cornerRadius: radius))
+    }
+    .buttonStyle(TileButtonStyle())
+    .modifier(ScanFocus(focused: model.access.focusID == id,
+                        pending: model.access.pendingID == id, radius: radius))
+    .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
+    .accessibilityLabel(ladderBarTitle)
+  }
+
   // MARK: - Scanning
 
   private struct ScanTarget {
     let id: String
+    /// False for items that only change the screen. With nods and shakes they are chosen at
+    /// once: nothing is said aloud, so there is nothing to take back.
+    var speaks = true
     let run: () -> Void
   }
 
-  /// Everything that can be selected right now, in the order the highlight visits it:
-  /// the tiles first, because replies are what is wanted most, then the action buttons.
+  /// Everything that can be selected right now, in the order it is visited or offered: what
+  /// is in the middle of the screen first, because replies are what is wanted most.
   private var scanTargets: [ScanTarget] {
     var targets: [ScanTarget] = []
-    if let page = phrasePage {
+    if handsFreeMenu {
+      for item in MenuItem.allCases where menuEnabled(item) {
+        targets.append(ScanTarget(id: item.id, speaks: item.speaks) { runMenu(item) })
+      }
+    } else if let page = phrasePage {
       let layout = phraseLayout(page: page)
       for (index, phrase) in layout.items.enumerated() {
         targets.append(ScanTarget(id: phraseID(index, phrase)) {
@@ -527,7 +737,7 @@ struct ConversationView: View {
         })
       }
       if layout.needsPaging {
-        targets.append(ScanTarget(id: "phrase-page") {
+        targets.append(ScanTarget(id: "phrase-page", speaks: false) {
           phrasePage = (layout.current + 1) % layout.pages
         })
       }
@@ -537,7 +747,7 @@ struct ConversationView: View {
         case let .reply(reply):
           targets.append(ScanTarget(id: tileID(index, slot)) { model.choose(reply) })
         case let .more(direction):
-          targets.append(ScanTarget(id: tileID(index, slot)) {
+          targets.append(ScanTarget(id: tileID(index, slot), speaks: false) {
             choosingMore = false
             model.steer(direction)
           })
@@ -546,19 +756,21 @@ struct ConversationView: View {
         }
       }
     }
+    if usesLadder {
+      // Nods and shakes: the tiles one at a time, then the way out, then the tiles again.
+      // The buttons at the side are left out. Tried on a device, going past six of them to
+      // get back to the replies made every choice long, and a helper can touch them.
+      targets.append(ScanTarget(id: Self.ladderBarID, speaks: false, run: ladderBarAction))
+      return targets
+    }
     // Scanning never leads somewhere it cannot lead back from. Type and Look open a keyboard
     // and the camera, which cannot be operated by scanning, so they are left out.
-    var rail = actionButtons.filter { $0.enabled && !Self.leavesScanning.contains($0.key) }
-    if model.access.method.usesFace {
-      // Going through the buttons one signal at a time, Help must not be the last of them.
-      rail = rail.filter { $0.key == "help" } + rail.filter { $0.key != "help" }
-    }
+    let rail = actionButtons.filter { $0.enabled && !Self.leavesScanning.contains($0.key) }
     for action in rail {
       targets.append(ScanTarget(id: "rail-\(action.key)", run: action.run))
     }
     // With "Tap anywhere" the whole screen is the switch, so the Access button cannot be
-    // touched directly and has to be in the scan (last) for scanning to be turned off. With
-    // nods or blinks a helper can simply touch it, so it stays out.
+    // touched directly and has to be in the scan (last) for scanning to be turned off.
     if model.access.method == .tapScan {
       targets.append(ScanTarget(id: "bar-access") { sheet = .access })
     }
@@ -568,7 +780,9 @@ struct ConversationView: View {
   /// The tiles that say yes and no, when the other person asked a yes-or-no question. With
   /// both on screen a nod or a shake answers the question straight away.
   private var directAnswers: (yes: String?, no: String?) {
-    guard phrasePage == nil, !choosingMore, !waitingForThem else { return (nil, nil) }
+    guard phrasePage == nil, !choosingMore, !handsFreeMenu, !waitingForThem else {
+      return (nil, nil)
+    }
     var yes: String?
     var no: String?
     for (index, slot) in slots.enumerated() {
@@ -583,14 +797,40 @@ struct ConversationView: View {
   private var scanKey: [String] {
     let direct = directAnswers
     return scanTargets.map(\.id) + ["yes=\(direct.yes ?? "")", "no=\(direct.no ?? "")"]
+      + pointableTiles.map { $0 ?? "-" }
   }
 
   private func syncScanTargets() {
     let direct = directAnswers
-    let ids = scanTargets.map(\.id)
-    // Replies and phrases come first in the list; the rest are buttons.
-    let replyCount = ids.filter { $0.hasPrefix("tile-") || $0.hasPrefix("phrase-") }.count
-    model.access.setTargets(ids, replyCount: replyCount, yes: direct.yes, no: direct.no)
+    let targets = scanTargets
+    let ids = targets.map(\.id)
+    // What is in the middle of the screen comes first in the list; the buttons and the way
+    // out come after it.
+    let replyCount = ids.prefix { !Self.isOutsideTiles($0) }.count
+    model.access.setTargets(ids, replyCount: replyCount, yes: direct.yes, no: direct.no,
+                            immediate: Set(targets.filter { !$0.speaks }.map(\.id)),
+                            tiles: pointableTiles)
+  }
+
+  private static func isOutsideTiles(_ id: String) -> Bool {
+    id == ladderBarID || id.hasPrefix("rail-") || id.hasPrefix("bar-")
+  }
+
+  /// Whether choosing this item says something aloud.
+  private func speaks(_ id: String) -> Bool {
+    scanTargets.first { $0.id == id }?.speaks ?? true
+  }
+
+  /// The four tiles by position, for pointing with the face: replies, or the kinds on offer
+  /// under More. Nothing while saved phrases are shown (six to a page) or nothing is on offer.
+  private var pointableTiles: [String?] {
+    guard phrasePage == nil, !handsFreeMenu, !waitingForThem else { return [] }
+    return slots.enumerated().map { index, slot in
+      switch slot {
+      case .reply, .more: tileID(index, slot)
+      case .thinking, .empty: nil
+      }
+    }
   }
 
   /// The id of what a slot holds. It carries the words, so when a tile's words change it is
@@ -610,28 +850,90 @@ struct ConversationView: View {
 
   /// Why the face cannot be read right now, if it cannot.
   private var faceNotice: String? {
+    if model.access.calibrationTile != nil {
+      return model.access.calibrationProblem == nil ? "Face the ring and nod" : "Try again, further"
+    }
     if model.access.needsFace { return "Face not in view" }
     if model.access.faceTooSteep { return "Bring the screen in front of your face" }
     return nil
+  }
+
+  /// What the user is doing right now, as the app sees it: a blink being held, or a signal
+  /// just seen and whether it counted. Kept within about thirty characters.
+  private var signalFeedback: String? {
+    let method = model.access.method
+    switch model.access.feedback {
+    case .keepClosed: return "Keep your eyes closed…"
+    case .openNow: return "Now open your eyes"
+    case let .seen(input, counted):
+      let name = switch input {
+      case .yes: method.yesName
+      case .no: method.noName
+      case .blink: "Blink"
+      }
+      return counted ? "\(name) seen" : "\(name) seen · not now"
+    case nil: return nil
+    }
+  }
+
+  private var feedbackSymbol: String {
+    switch model.access.feedback {
+    case .keepClosed: return "eye.slash.fill"
+    case .openNow: return "eye.fill"
+    case .seen(_, counted: false): return "hourglass"
+    default: return "checkmark.circle.fill"
+    }
+  }
+
+  private var feedbackTint: Color {
+    switch model.access.feedback {
+    case .openNow, .seen(_, counted: true): return Theme.tint(for: .yes)
+    default: return Theme.scan
+    }
   }
 
   /// One line saying what the two signals do right now.
   private var accessHint: String {
     let method = model.access.method
     guard method.usesFace else { return "Scanning · \(method.title)" }
+    // Kept short: the top bar has room for about thirty characters beside the buttons.
     if model.access.pendingID != nil {
-      return method == .nodShake ? "About to say it · Shake takes it back"
-        : "About to say it · Blink again to change"
+      return method == .nodShake ? "Saying it · Shake to stop" : "Saying it · Blink to change"
     }
-    return model.access.answersDirectly
-      ? "\(method.yesName): yes · \(method.noName): no"
-      : "\(method.yesName): say it · \(method.noName): next"
+    if model.access.answersDirectly {
+      return "\(method.yesName): yes · \(method.noName): no"
+    }
+    guard let focus = model.access.focusID else {
+      // Nothing on offer (the user has just spoken): the first no offers the way out.
+      return "\(method == .blinks ? method.yesName : method.noName) for other choices"
+    }
+    return "\(method.yesName): \(speaks(focus) ? "say it" : "choose") · \(method.noName): next"
   }
 
-  /// "Nod" on the YES tile and "Shake" on the NO tile while they answer directly.
-  private func signalName(for reply: Reply) -> String? {
-    guard model.access.isEnabled, model.access.method.usesFace, model.access.answersDirectly
-    else { return nil }
+  /// True while items are offered one at a time by nod and shake.
+  private var offering: Bool {
+    usesLadder && !model.access.answersDirectly && model.access.focusID != nil
+  }
+
+  /// The items not on offer are faded, so the one that is stands out.
+  private func dimmed(_ id: String) -> Bool {
+    offering && model.access.focusID != id && model.access.pendingID != id
+  }
+
+  private static let dimmedOpacity = 0.4
+
+  /// "Say this? Nod" on the item on offer, until it is about to be said.
+  private func offerSignal(for id: String) -> String? {
+    guard offering, model.access.focusID == id, model.access.pendingID == nil else { return nil }
+    let yes = model.access.method.yesName
+    return speaks(id) ? "Say this? \(yes)" : "\(yes) to choose"
+  }
+
+  /// What to make to say this reply: "Nod" on the YES tile and "Shake" on the NO tile while
+  /// a yes-or-no question is answered directly, "Say this? Nod" on the reply on offer.
+  private func signalName(for reply: Reply, id: String) -> String? {
+    guard usesLadder else { return nil }
+    guard model.access.answersDirectly else { return offerSignal(for: id) }
     switch reply.role {
     case .yes: return model.access.method.yesName
     case .no: return model.access.method.noName
@@ -823,12 +1125,7 @@ private struct ReplyTile: View {
         }
         .overlay(alignment: .topTrailing) {
           if let signal {
-            Text(signal)
-              .font(.system(size: compact ? 11 : 15, weight: .heavy))
-              .foregroundStyle(.white)
-              .padding(.horizontal, compact ? 8 : 12)
-              .padding(.vertical, compact ? 3 : 5)
-              .background(Theme.tint(for: reply.role), in: Capsule())
+            SignalBadge(text: signal, tint: Theme.tint(for: reply.role), compact: compact)
               .padding(compact ? 8 : 14)
           }
         }
@@ -876,6 +1173,7 @@ private struct PageTile: View {
 private struct MoreTile: View {
   let intent: Direction
   let compact: Bool
+  var signal: String?
   let action: () -> Void
 
   private var title: String {
@@ -892,6 +1190,22 @@ private struct MoreTile: View {
   }
 
   private var tint: Color { Theme.tint(for: intent.role) }
+
+  var body: some View {
+    OptionTile(title: title, symbol: symbol, tint: tint, compact: compact, signal: signal,
+               action: action)
+  }
+}
+
+/// A tile that does something other than say a reply: a dashed outline, a symbol and a title.
+private struct OptionTile: View {
+  let title: String
+  let symbol: String
+  let tint: Color
+  let compact: Bool
+  /// The signal that chooses it, shown while it is on offer.
+  var signal: String?
+  let action: () -> Void
 
   var body: some View {
     Button(action: action) {
@@ -912,9 +1226,32 @@ private struct MoreTile: View {
           .background(tint.opacity(0.06),
                       in: RoundedRectangle(cornerRadius: Theme.tileRadius))
       }
+      .overlay(alignment: .topTrailing) {
+        if let signal {
+          SignalBadge(text: signal, tint: tint, compact: compact)
+            .padding(compact ? 8 : 14)
+        }
+      }
       .contentShape(RoundedRectangle(cornerRadius: Theme.tileRadius))
     }
     .buttonStyle(TileButtonStyle())
+    .accessibilityLabel(title)
+  }
+}
+
+/// What to make to choose an item ("Nod", "Say this? Nod"), in a small filled capsule.
+private struct SignalBadge: View {
+  let text: String
+  let tint: Color
+  let compact: Bool
+
+  var body: some View {
+    Text(text)
+      .font(.system(size: compact ? 11 : 15, weight: .heavy))
+      .foregroundStyle(.white)
+      .padding(.horizontal, compact ? 8 : 12)
+      .padding(.vertical, compact ? 3 : 5)
+      .background(tint, in: Capsule())
   }
 }
 

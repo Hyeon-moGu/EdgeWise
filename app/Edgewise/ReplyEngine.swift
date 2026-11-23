@@ -18,21 +18,21 @@ struct Suggestion {
 
 /// Drafts replies through Firebase AI Logic, on-device first.
 ///
-/// One conversation is one model session. Firebase's `HybridModel` chooses the model when the
-/// session starts: the on-device Apple model where it is available, Gemini in the cloud
-/// otherwise. After the first exchange the SDK no longer switches models, so the engine knows
-/// which side the conversation runs on and applies the privacy rule to it: device-only facts
-/// are added to prompts only when the session is on-device.
+/// Every remark gets a request of its own, carrying the last few lines of the conversation.
+/// An earlier design kept one model session for the whole conversation; measured on iPadOS
+/// 27, a long session drifted into earlier topics ("Should I open the window a little?" got
+/// "Yes, I need more tea." after a question about tea), while a fresh request took about as
+/// long (about 1.5 s for four lines).
 ///
-/// What can reach the cloud: when the on-device session fails or declines, one request with
-/// the last few lines of the conversation and the shareable facts; a photo the user takes;
-/// and, on a device without an on-device model, everything. The user can turn the cloud off
-/// (`cloudAllowed`), after which none of these are sent.
+/// Where each request runs follows what it carries:
+/// - No device-only facts: Firebase's `HybridModel`, the on-device Apple model first and
+///   Gemini in the cloud if the device cannot answer.
+/// - Device-only facts: the on-device model alone. If it fails or declines, one cloud request
+///   is made with those facts removed (and counted, so the screen can say so).
+/// - The user can turn the cloud off (`cloudAllowed`); then nothing goes to Gemini.
 ///
-/// Why one session and plain text: measured on an M1 iPad, a fresh prompt with structured
-/// (JSON-constrained) output took 4 to 14 seconds, while the next turn of an existing session
-/// streamed as plain text showed its first words in about 0.3 seconds and finished in about
-/// one. Replies are therefore streamed as four numbered lines and parsed as they arrive.
+/// Replies are streamed as four numbered lines and parsed as they arrive: structured output
+/// on-device took 4 to 14 s on an M1 iPad, plain text about one.
 final class ReplyEngine: @unchecked Sendable {
   private lazy var ai = FirebaseAI.firebaseAI(backend: .googleAI())
 
@@ -40,28 +40,16 @@ final class ReplyEngine: @unchecked Sendable {
   /// on-device model slows to a crawl when two requests compete.
   private let gate = SerialGate()
 
-  // Conversation session state. Only touched inside `gate` operations.
-  private var session: GenerativeModelSession?
-  private var sessionSource: ReplySource = .cloud
-  private var sentTurns = Set<UUID>()
-  private var sentFacts = Set<UUID>()
-  private var turnsInSession = 0
-  /// Whether the session was started with the cloud allowed. A session started under the
-  /// other setting is replaced before it is used again.
-  private var sessionAllowsCloud = true
-
   // How the user talks, learned from sentences they typed. Set from the main actor and read
   // inside the gate, so it sits behind a lock.
   private let styleLock = NSLock()
   private var styleSummary: String?
   private var styleExamples: [String] = []
-  private var sentStyleExamples = false
 
   /// - Parameters:
-  ///   - summary: habits only, no quoted words; goes into the instructions of the next
-  ///     session, whichever model runs it.
-  ///   - examples: the user's own sentences; given once per session, and only to an
-  ///     on-device session.
+  ///   - summary: habits only, no quoted words; goes into the instructions of every
+  ///     request, whichever model runs it.
+  ///   - examples: the user's own sentences; only ever given to the on-device model.
   func setStyle(summary: String?, examples: [String]) {
     styleLock.withLock {
       styleSummary = summary
@@ -69,16 +57,12 @@ final class ReplyEngine: @unchecked Sendable {
     }
   }
 
-  /// The on-device context window is small (4,096 tokens); start a new session well before
-  /// a long conversation fills it.
-  private static let maximumTurnsPerSession = 18
-  /// Past this many turns the session is replaced at the next quiet moment (right after the
-  /// user has spoken), so the few seconds a new session takes do not fall inside a request.
-  private static let renewAfterTurns = 12
   private static let minimumUsableReplies = 2
 
   /// Set by the debug self-test, which only uses fictional lines.
   static var logsRawOutput = false
+  /// Debug self-test with `-hintcloud`: send hints to the cloud model, to compare.
+  static var hintsGoToCloud = false
 
   enum EngineError: Error {
     /// Every model either failed or declined to draft replies.
@@ -107,9 +91,10 @@ final class ReplyEngine: @unchecked Sendable {
 
   private static let defaultConversationInstructions = """
   You draft replies for a person who cannot speak, to say aloud in a live conversation. \
-  Replies are short, first person, plain spoken English, at most 8 words, and never repeat \
-  what the other person said. Never invent facts, plans, people or excuses. Never mention \
-  being an assistant or an AI.
+  Each reply is one complete sentence of 3 to 10 words in the user's own voice: first \
+  person, plain spoken English, about what was just said, and using the notes about the \
+  user when they fit. Never repeat what the other person said. Never invent facts, plans, \
+  people or excuses. Never mention being an assistant or an AI.
   """
 
   /// Remote Config can replace the instructions without an app update.
@@ -120,13 +105,27 @@ final class ReplyEngine: @unchecked Sendable {
   /// Restated at the end of every turn. Measured on the on-device model: with the format only
   /// in the instructions it drifted into echoing the other person; with one line per turn it
   /// kept the four numbered lines every time.
-  private static func formatReminder(for kind: RemarkKind) -> String {
-    "Give four replies the user could say, numbered 1 to 4, one per line: \(kind.slotMeanings)"
+  ///
+  /// On iPadOS 27 the model shrank its replies to one or two words ("Yes.", "Good.") once
+  /// the format line no longer asked for sentences, so the length is restated here too.
+  ///
+  /// The remark being answered is quoted in it too: after a question the user left
+  /// unanswered (tea or coffee), the model answered the next one ("Should I open the window
+  /// a little?") with "Yes, I need more tea."
+  private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
+    "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(kind.slotMeanings) \(sentenceRule)"
   }
 
-  private static func formatReminder(for direction: Direction) -> String {
-    "Give four different replies the user could say, numbered 1 to 4, one per line, all of this kind: \(direction.kind)."
+  private static func formatReminder(for direction: Direction, answering remark: String?)
+    -> String {
+    "Give four different replies the user could say\(target(remark)), numbered 1 to 4, one per line, all of this kind: \(direction.kind). \(sentenceRule)"
   }
+
+  private static func target(_ remark: String?) -> String {
+    remark.map { " to \"\(RemarkKind.focus(of: $0))\"" } ?? ""
+  }
+
+  private static let sentenceRule = "Each is a full sentence of 3 to 10 words."
 
   private static let memoryInstructions = """
   You note lasting facts that a person states about themselves. Use only the words of the \
@@ -138,62 +137,18 @@ final class ReplyEngine: @unchecked Sendable {
   If the reply states no lasting fact, answer with the single word: none
   """
 
-  // MARK: - Conversation session
+  // MARK: - Warming up
 
-  /// Starts the conversation session ahead of the first request, so the wait for the model to
-  /// load and read its instructions happens when nobody is waiting for a reply.
+  /// Loads the on-device model ahead of the first request with a tiny one, so the first
+  /// real reply does not wait for it.
   func prepare() async {
-    _ = try? await gate.enqueue { [self] in try await ensureSession() }
-  }
-
-  /// Replaces a session that is getting long, while nobody is waiting for replies.
-  func renewIfAging() async {
+    guard onDeviceAvailable else { return }
     _ = try? await gate.enqueue { [self] in
-      guard session != nil, turnsInSession >= Self.renewAfterTurns else { return }
-      session = nil
-      try await ensureSession()
+      let start = ContinuousClock.now
+      let session = ai.generativeModelSession(model: onDeviceModel(), instructions: instructions())
+      _ = try await session.respond(to: "Reply with the single word: ready")
+      print("[ReplyEngine] on-device model ready: \(String(format: "%.1f", Self.elapsed(since: start))) s")
     }
-  }
-
-  /// Forgets the conversation and starts a new session.
-  func resetConversation() async {
-    _ = try? await gate.enqueue { [self] in
-      session = nil
-      try await ensureSession()
-    }
-  }
-
-  private func ensureSession() async throws {
-    let allowCloud = cloudAllowed
-    if session != nil, turnsInSession < Self.maximumTurnsPerSession,
-       sessionAllowsCloud == allowCloud {
-      return
-    }
-    session = nil
-    guard allowCloud || onDeviceAvailable else { throw EngineError.cloudOff }
-    let start = ContinuousClock.now
-    // With the cloud turned off the session is given the on-device model alone, so there is
-    // no cloud model for it to fall back to.
-    let fresh = allowCloud
-      ? ai.generativeModelSession(
-        model: HybridModel(primary: onDeviceModel(), secondary: cloudModel()),
-        instructions: instructions()
-      )
-      : ai.generativeModelSession(model: onDeviceModel(), instructions: instructions())
-    // The first exchange decides which model this conversation runs on. It is a made-up
-    // line, so it is safe whichever side answers, and it leaves the model one example of the
-    // format in its own words.
-    let response = try await fresh.respond(
-      to: "Other person: Is this seat taken?\n\(Self.formatReminder(for: .yesNo))"
-    )
-    sessionSource = allowCloud ? Self.source(of: response.rawResponse.modelVersion) : .onDevice
-    sessionAllowsCloud = allowCloud
-    session = fresh
-    sentTurns = []
-    sentFacts = []
-    sentStyleExamples = false
-    turnsInSession = 0
-    print("[ReplyEngine] conversation session ready: \(Self.name(sessionSource)), \(String(format: "%.1f", Self.elapsed(since: start))) s")
   }
 
   /// The drafting instructions plus, when known, how the user talks.
@@ -208,8 +163,7 @@ final class ReplyEngine: @unchecked Sendable {
   /// so far while the answer is still streaming.
   ///
   /// - Parameters:
-  ///   - history: the committed turns, oldest first. Only turns the session has not seen yet
-  ///     are sent.
+  ///   - history: the committed turns, oldest first; the last few are sent.
   ///   - pendingPartner: what the other person has said so far, if they are still talking.
   ///   - kind: the kind of remark being answered, which decides what each slot holds.
   ///   - direction: nil for the usual four slots, or the single kind the user asked for.
@@ -229,49 +183,60 @@ final class ReplyEngine: @unchecked Sendable {
       let reminder: String
       if let hint {
         roles = Array(repeating: .hinted, count: 4)
-        reminder = HintExpansion.request(for: hint)
+        let remark = pendingPartner ?? history.last { $0.speaker == .partner }?.text
+        reminder = HintExpansion.request(for: hint, answering: remark)
       } else {
         roles = direction.map { Array(repeating: $0.role, count: 4) } ?? kind.roles
-        reminder = direction.map(Self.formatReminder(for:)) ?? Self.formatReminder(for: kind)
+        // A photo is talked about, not answered; anything else quotes what is answered.
+        let remark = kind == .scene ? nil
+          : pendingPartner ?? history.last { $0.speaker == .partner }?.text
+        reminder = direction.map { Self.formatReminder(for: $0, answering: remark) }
+          ?? Self.formatReminder(for: kind, answering: remark)
       }
-      // The user asked for these words in particular, so even one fitting reply is an answer.
-      let enough = hint == nil ? Self.minimumUsableReplies : 1
 
-      do {
-        try await ensureSession()
-        let allowed = sessionSource == .onDevice ? facts : shareableFacts
-        let replies = try await streamTurn(history: history, pendingPartner: pendingPartner,
-                                           reminder: reminder, roles: roles, hint: hint,
-                                           facts: allowed, avoid: avoid, onPartial: onPartial)
-        if replies.count >= enough {
-          return Suggestion(replies: replies, source: sessionSource,
-                            seconds: Self.elapsed(since: start),
-                            withheldFacts: sessionSource == .cloud ? privateFacts.count : 0)
+      if let hint {
+        return try await hintDraft(hint, history: history, pendingPartner: pendingPartner,
+                                   reminder: reminder, roles: roles, facts: facts,
+                                   shareableFacts: shareableFacts, avoid: avoid,
+                                   withheld: privateFacts.count, start: start,
+                                   onPartial: onPartial)
+      }
+
+      if onDeviceAvailable {
+        // Device-only facts pin the request to the device; without them the SDK's hybrid
+        // model may fall back to the cloud by itself.
+        let pinned = !privateFacts.isEmpty || !cloudAllowed
+        let model: any LanguageModelProvider = pinned
+          ? onDeviceModel()
+          : HybridModel(primary: onDeviceModel(), secondary: cloudModel())
+        do {
+          let (replies, source) = try await draft(model: model, pinned: pinned,
+                                                  history: history,
+                                                  pendingPartner: pendingPartner,
+                                                  reminder: reminder, roles: roles,
+                                                  facts: facts, avoid: avoid,
+                                                  onPartial: onPartial)
+          if replies.count >= Self.minimumUsableReplies {
+            return Suggestion(replies: replies, source: source,
+                              seconds: Self.elapsed(since: start), withheldFacts: 0)
+          }
+          print("[ReplyEngine] \(pinned ? "on-device" : "hybrid") request declined")
+        } catch {
+          if Task.isCancelled { throw CancellationError() }
+          print("[ReplyEngine] \(pinned ? "on-device" : "hybrid") request failed: \(String(describing: error).prefix(160))")
         }
-        print("[ReplyEngine] \(Self.name(sessionSource)) session declined")
-      } catch {
-        if Task.isCancelled { throw CancellationError() }
-        // Context window full, guardrail error, model busy: drop the session so the next
-        // request starts a clean one.
-        print("[ReplyEngine] session failed, starting over next time: \(String(describing: error).prefix(160))")
-        session = nil
       }
 
       // A request that was cancelled (the other person kept talking, so a newer draft has
       // replaced this one) must not go on to the cloud.
       try Task.checkCancellation()
 
-      // One-off cloud request with the device-only facts removed, unless the user has turned
-      // the cloud off. Only worth trying when the conversation was on-device; a failed cloud
-      // session would fail here too.
+      // One cloud request with the device-only facts removed, unless the cloud is off.
       guard cloudAllowed else { throw EngineError.cloudOff }
-      guard sessionSource == .onDevice || session == nil else {
-        throw EngineError.noUsableReplies
-      }
       let replies = try await cloudDraft(history: history, pendingPartner: pendingPartner,
-                                         reminder: reminder, roles: roles, hint: hint,
+                                         reminder: reminder, roles: roles, hint: nil,
                                          facts: shareableFacts, avoid: avoid)
-      guard replies.count >= enough else {
+      guard replies.count >= Self.minimumUsableReplies else {
         throw EngineError.noUsableReplies
       }
       await onPartial(replies)
@@ -280,68 +245,59 @@ final class ReplyEngine: @unchecked Sendable {
     }
   }
 
-  /// One turn of the conversation session, streamed as four numbered lines.
-  private func streamTurn(history: [Turn], pendingPartner: String?, reminder: String,
-                          roles: [SlotRole], hint: String?, facts: [MemoryFact],
-                          avoid: [String],
-                          onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
-    -> [Reply] {
-    guard let session else { throw EngineError.noUsableReplies }
-    let newFacts = facts.filter { !sentFacts.contains($0.id) }
-    let newTurns = history.filter { !sentTurns.contains($0.id) }
-
-    // The user's own sentences go to an on-device session only, once.
-    let examples = sessionSource == .onDevice && !sentStyleExamples
-      ? styleLock.withLock { styleExamples } : []
-
+  /// One self-contained request, streamed as four numbered lines.
+  ///
+  /// - Parameter pinned: true when the model is the on-device one alone; only then are the
+  ///   user's own typed sentences included as examples of how they talk.
+  private func draft(model: any LanguageModelProvider, pinned: Bool, history: [Turn],
+                     pendingPartner: String?, reminder: String, roles: [SlotRole],
+                     facts: [MemoryFact], avoid: [String],
+                     onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
+    -> (replies: [Reply], source: ReplySource) {
     var lines: [String] = []
-    if !newFacts.isEmpty {
-      lines.append("Notes about the user: " + newFacts.map(\.text).joined(separator: " "))
+    if !facts.isEmpty {
+      lines.append("Notes about the user: " + facts.map(\.text).joined(separator: " "))
     }
+    let examples = pinned ? styleLock.withLock { styleExamples } : []
     if !examples.isEmpty {
       lines.append("Things the user has said before, to show how they talk (do not reuse them): "
         + examples.joined(separator: " / "))
     }
-    lines.append(contentsOf: newTurns.map(Self.promptLine))
+    lines.append(contentsOf: history.suffix(6).map(Self.promptLine))
     if let pendingPartner {
       lines.append("Other person: \(pendingPartner)")
     }
-    // A hint already says what the user wants instead, so the general line is left out.
-    if newTurns.isEmpty && pendingPartner == nil && hint == nil || !avoid.isEmpty {
-      lines.append("The user wants different replies from the ones before.")
+    if !avoid.isEmpty {
+      lines.append("The user wants different replies from these: \(avoid.joined(separator: " | "))")
     }
     lines.append(reminder)
 
+    let session = ai.generativeModelSession(model: model, instructions: instructions())
     let remark = pendingPartner ?? history.last { $0.speaker == .partner }?.text
     var text = ""
+    var version = ""
     var emitted = 0
     for try await snapshot in session.streamResponse(to: lines.joined(separator: "\n")) {
       text = snapshot.content
-      var finished = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: avoid,
+      version = snapshot.rawResponse.modelVersion
+      let finished = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: avoid,
                                        complete: false)
-      if let hint {
-        finished = HintExpansion.built(on: hint, from: finished, complete: false)
-      }
       if finished.count > emitted {
         emitted = finished.count
         await onPartial(finished)
       }
     }
     // When the request is cancelled the stream simply ends instead of throwing. Without this
-    // check the half-written answer was read as "the model declined": the turn was counted,
-    // and a cloud request was started for a draft nobody was waiting for any more.
+    // check the half-written answer would be read as "the model declined", and a cloud
+    // request started for a draft nobody was waiting for any more.
     try Task.checkCancellation()
     if Self.logsRawOutput {
       print("[ReplyEngine] raw: \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
     }
-    // Only now does the session's history contain these turns and facts.
-    sentTurns.formUnion(newTurns.map(\.id))
-    sentFacts.formUnion(newFacts.map(\.id))
-    if !examples.isEmpty { sentStyleExamples = true }
-    turnsInSession += 1
     let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: avoid,
                                    complete: true)
-    return Self.finished(parsed, roles: roles, hint: hint)
+    let source: ReplySource = pinned ? .onDevice : Self.source(of: version)
+    return (Self.finished(parsed, roles: roles, hint: nil), source)
   }
 
   /// The replies to show once the model has finished. For a hint: the ones built on it, and
@@ -350,6 +306,77 @@ final class ReplyEngine: @unchecked Sendable {
   private static func finished(_ parsed: [Reply], roles: [SlotRole], hint: String?) -> [Reply] {
     if let hint { return HintExpansion.built(on: hint, from: parsed, complete: true) }
     return ReplyParser.filling(parsed, roles: roles)
+  }
+
+  // MARK: - Replies built on a hint
+
+  /// Sentences built on the user's own words, from a session of their own.
+  ///
+  /// Not the conversation session: measured on iPadOS 27, a hint turn left its pattern in
+  /// the session ("Morning, I'll check first.") and the next request copied it ("Morning, I
+  /// want soup for Emily."). A separate session sees only the last few lines and the hint,
+  /// and leaves the conversation session as it was. On-device first; the cloud only if that
+  /// fails and the user allows it, without the device-only facts.
+  private func hintDraft(_ hint: String, history: [Turn], pendingPartner: String?,
+                         reminder: String, roles: [SlotRole], facts: [MemoryFact],
+                         shareableFacts: [MemoryFact], avoid: [String], withheld: Int,
+                         start: ContinuousClock.Instant,
+                         onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
+    -> Suggestion {
+    // Only notes about what the hint names: measured, notes placed just before the request
+    // pulled every sentence towards them and away from the question.
+    let hintFacts = FactRanker.relevant(to: hint, in: facts, limit: 2)
+    let hintShareable = hintFacts.filter { $0.tier == .shareable }
+    if onDeviceAvailable, !Self.hintsGoToCloud {
+      do {
+        var lines: [String] = []
+        if !hintFacts.isEmpty {
+          lines.append("Notes about the user: " + hintFacts.map(\.text).joined(separator: " "))
+        }
+        lines.append(contentsOf: history.suffix(4).map(Self.promptLine))
+        if let pendingPartner { lines.append("Other person: \(pendingPartner)") }
+        lines.append(reminder)
+        let session = ai.generativeModelSession(model: onDeviceModel(),
+                                                instructions: instructions())
+        let remark = pendingPartner ?? history.last { $0.speaker == .partner }?.text
+        var text = ""
+        var emitted = 0
+        for try await snapshot in session.streamResponse(to: lines.joined(separator: "\n")) {
+          text = snapshot.content
+          let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: avoid,
+                                         complete: false)
+          let fitting = HintExpansion.built(on: hint, from: parsed, complete: false)
+          if fitting.count > emitted {
+            emitted = fitting.count
+            await onPartial(fitting)
+          }
+        }
+        try Task.checkCancellation()
+        if Self.logsRawOutput {
+          print("[ReplyEngine] raw hint: \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
+        }
+        let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: avoid,
+                                       complete: true)
+        let replies = HintExpansion.built(on: hint, from: parsed, complete: true)
+        if !replies.isEmpty {
+          return Suggestion(replies: replies, source: .onDevice,
+                            seconds: Self.elapsed(since: start), withheldFacts: 0)
+        }
+        print("[ReplyEngine] on-device hint declined")
+      } catch {
+        if Task.isCancelled { throw CancellationError() }
+        print("[ReplyEngine] on-device hint failed: \(String(describing: error).prefix(160))")
+      }
+    }
+    try Task.checkCancellation()
+    guard cloudAllowed else { throw EngineError.cloudOff }
+    let replies = try await cloudDraft(history: history, pendingPartner: pendingPartner,
+                                       reminder: reminder, roles: roles, hint: hint,
+                                       facts: hintShareable, avoid: avoid)
+    guard !replies.isEmpty else { throw EngineError.noUsableReplies }
+    await onPartial(replies)
+    return Suggestion(replies: replies, source: .cloud, seconds: Self.elapsed(since: start),
+                      withheldFacts: withheld)
   }
 
   // MARK: - Cloud fallback for replies

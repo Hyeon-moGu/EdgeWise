@@ -65,6 +65,9 @@ final class PartnerListener: ObservableObject {
 
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+      // While recording, system sounds are silenced by default, and the tick that says a nod
+      // or a shake was seen is one. Someone answering with their head needs to hear it.
+      try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
       try session.setActive(true)
 
       let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()

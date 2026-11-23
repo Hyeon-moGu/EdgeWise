@@ -354,7 +354,6 @@ final class ConversationViewModel: ObservableObject {
     liveText = nil
     hint = nil
     shown.reset()
-    Task { await engine.resetConversation() }
   }
 
   // MARK: - Speaking and learning
@@ -368,6 +367,12 @@ final class ConversationViewModel: ObservableObject {
     // Only what is said straight after the other person's remark answers it. A second
     // sentence in a row is not another answer to the same remark.
     let answering = isAnswer && turns.last?.speaker == .partner
+    #if DEBUG
+      if let ended = scriptLineEnded {
+        print("[Script] USER: \(trimmed)  (\(Self.seconds(since: ended)) s after they finished)")
+        scriptLineEnded = nil
+      }
+    #endif
     let partner = answering ? lastPartnerText : nil
     // Remember what was answered to what, so it can be offered again next time.
     if let partner { choices.record(remark: partner, reply: trimmed, slot: slot) }
@@ -384,9 +389,6 @@ final class ConversationViewModel: ObservableObject {
     if learnsFromConversations, let partner {
       remember(partner: partner, spoken: trimmed)
     }
-    // A quiet moment: if the model session is getting long, replace it now rather than in
-    // the middle of the next request.
-    Task { await engine.renewIfAging() }
   }
 
   /// Only what the user actually chose to say is mined for facts; unchosen suggestions and
@@ -583,6 +585,79 @@ final class ConversationViewModel: ObservableObject {
   }
 
   #if DEBUG
+    /// When the scripted other person finished the line being answered.
+    private var scriptLineEnded: ContinuousClock.Instant?
+
+    /// A scripted other person, for testing the whole conversation without anyone speaking:
+    /// each line appears a few words at a time, as live listening delivers it, then the app
+    /// waits for the user to answer (by nodding, shaking, blinking or touch) before the next
+    /// line. Everything but the microphone takes the real path: early drafts, the final
+    /// draft, the answer window, the countdown and speaking. Launch with `-partnerscript`
+    /// (and `-blinks` to answer with blinks instead of nods, or `-gaze` to answer with the
+    /// Eye Tracking built into iPadOS, which needs the front camera to itself, so the app's
+    /// own face signals are switched off). The lines are fictional.
+    func runPartnerScript(blinks: Bool, gaze: Bool, point: Bool = false) async {
+      if gaze {
+        access.setEnabled(false)
+      } else {
+        access.setMethod(blinks ? .blinks : .nodShake)
+        access.setEnabled(true)
+      }
+      if point {
+        // Set up pointing first: face the top-left tile and nod, then the bottom-right one.
+        print("[Script] Setting up pointing: face each ring and nod.")
+        access.startCalibration()
+        let deadline = ContinuousClock.now + .seconds(120)
+        while access.calibrationTile != nil, ContinuousClock.now < deadline {
+          try? await Task.sleep(for: .milliseconds(200))
+        }
+        print(access.pointingReady && access.calibrationTile == nil
+          ? "[Script] pointing is set up" : "[Script] pointing was not set up")
+        access.cancelCalibration()
+      }
+      let lines = [
+        "Hi! Did you sleep well last night?",
+        "Do you want to take your medicine now?",
+        "Would you like tea or coffee this morning?",
+        "Should I open the window a little?",
+        "What would you like to watch tonight?",
+        "Emily is coming over on Sunday.",
+        "Are you feeling okay right now?",
+        "Do you want to go outside after lunch?",
+      ]
+      let how = gaze ? "a look at a tile (Eye Tracking with Dwell) or a touch"
+        : blinks ? "one blink (yes) or two (no)" : "a nod (yes) or a shake (no)"
+      print("[Script] \(lines.count) lines. Answer each with \(how).")
+      try? await Task.sleep(for: .seconds(3))
+      for (index, line) in lines.enumerated() {
+        print("[Script] THEM \(index + 1)/\(lines.count): \(line)")
+        // Live recognition delivers words in bursts with short gaps.
+        let words = line.split(separator: " ").map(String.init)
+        var shown = 0
+        while shown < words.count {
+          shown = min(words.count, shown + Int.random(in: 2 ... 3))
+          partnerSpeaking(words.prefix(shown).joined(separator: " "))
+          try? await Task.sleep(for: .milliseconds(Int.random(in: 450 ... 750)))
+        }
+        try? await Task.sleep(for: AppConfig.shared.endOfTurnPause)
+        partnerSaid(line)
+        scriptLineEnded = .now
+
+        let deadline = ContinuousClock.now + .seconds(40)
+        while turns.last?.speaker != .user, ContinuousClock.now < deadline {
+          try? await Task.sleep(for: .milliseconds(200))
+        }
+        if turns.last?.speaker != .user {
+          print("[Script] no answer within 40 s")
+          scriptLineEnded = nil
+        }
+        // Let the answer be spoken, and leave a moment before the next line.
+        while speaker.isSpeaking { try? await Task.sleep(for: .milliseconds(200)) }
+        try? await Task.sleep(for: .seconds(2.5))
+      }
+      print("[Script] DONE")
+    }
+
     /// Canned screens for design review, shown without calling any model. Launch the app
     /// with `-snapshot <name>`; the content is fictional.
     func loadSnapshot(_ name: String) {
@@ -681,6 +756,20 @@ final class ConversationViewModel: ObservableObject {
         source = .onDevice
         seconds = 1.0
         access.showPendingForSnapshot("tile-0|Yes, I took it after lunch.")
+      case "ladder":
+        // Not a yes-or-no question: one reply at a time asks "Say this?", the second one now.
+        turns = [Turn(speaker: .partner, text: question)]
+        replies = drafted
+        source = .onDevice
+        seconds = 1.0
+        access.showOfferForSnapshot("tile-1|I'd rather have lunch at home.")
+      case "menu":
+        // Behind "None of these": other replies, asking for a yes-or-no question, phrases, Help.
+        turns = [Turn(speaker: .partner, text: "What would you like to watch tonight?")]
+        replies = drafted
+        source = .onDevice
+        seconds = 1.0
+        access.showOfferForSnapshot("menu-yesNo")
       case "hint":
         turns = [Turn(speaker: .partner, text: "Do you want to come to the clinic with me tomorrow?")]
         hint = "morning"
@@ -725,10 +814,15 @@ final class ConversationViewModel: ObservableObject {
         ("The insurance company denied the wheelchair again.", [], nil, nil),
         ("I got the job!", [], nil, nil),
         ("What do you want for dinner?", [], nil, nil),
-        ("Tea or coffee?", [], nil, nil),
+        ("Tea or coffee?", [], nil, "Coffee, please."),
+        // Seen on the device with one long session: after tea and coffee, "Yes, I need more
+        // tea." to the window and to what to watch. These must be about the window and TV.
+        ("Should I open the window a little?", [], nil, nil),
+        ("What would you like to watch tonight?", [], nil, nil),
         ("Do you want to come to dinner with us on Friday?", [], .no, nil),
       ]
       ReplyEngine.logsRawOutput = true
+      ReplyEngine.hintsGoToCloud = ProcessInfo.processInfo.arguments.contains("-hintcloud")
       let begin = ContinuousClock.now
       await engine.prepare()
       print("[SelfTest] session prepared in \(Self.seconds(since: begin)) s")

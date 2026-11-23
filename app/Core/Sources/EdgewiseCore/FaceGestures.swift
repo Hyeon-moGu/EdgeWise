@@ -120,12 +120,84 @@ public struct ExcursionDetector: Sendable {
   }
 }
 
-/// Recognises a nod (yes) and a shake (no) from the head's up-down and left-right angles.
+/// Follows one axis (up-down or left-right) as a series of swings: from where a movement
+/// starts to where it turns back or stops. A swing is measured from extreme to extreme, not
+/// from a resting position, so small quick nods (5 degrees each way, a fifth of a second
+/// apart) count by their full size, and a head that has drifted a little does not shift
+/// what counts.
+public struct SwingTracker: Sendable {
+  public struct Swing: Equatable, Sendable {
+    /// Signed size: end minus start.
+    public let delta: Double
+    public let from: Double
+    public let to: Double
+    public let start: TimeInterval
+    public let end: TimeInterval
+  }
+
+  /// A turn back of at least this much ends a swing; smaller wobbles are tracker noise.
+  public var hysteresis: Double
+  /// Holding still this long also ends a swing.
+  public var settle: TimeInterval = 0.25
+
+  private var anchor: (value: Double, time: TimeInterval)?
+  private var peak: (value: Double, time: TimeInterval) = (0, 0)
+  private var direction = 0
+
+  public init(hysteresis: Double) {
+    self.hysteresis = hysteresis
+  }
+
+  public mutating func reset() {
+    anchor = nil
+    direction = 0
+  }
+
+  /// Feeds one sample. Returns a swing at the moment it ends.
+  public mutating func add(_ value: Double, at time: TimeInterval) -> Swing? {
+    guard let start = anchor else {
+      anchor = (value, time)
+      return nil
+    }
+    if direction == 0 {
+      if abs(value - start.value) >= hysteresis {
+        direction = value > start.value ? 1 : -1
+        peak = (value, time)
+      } else {
+        // Still: the swing that follows starts from here and now.
+        anchor = (start.value, time)
+      }
+      return nil
+    }
+    if (value - peak.value) * Double(direction) > 0 {
+      peak = (value, time)
+      return nil
+    }
+    let turnedBack = (peak.value - value) * Double(direction) >= hysteresis
+    guard turnedBack || time - peak.time >= settle else { return nil }
+    let swing = Swing(delta: peak.value - start.value, from: start.value, to: peak.value,
+                      start: start.time, end: peak.time)
+    anchor = peak
+    if turnedBack {
+      direction = -direction
+      peak = (value, time)
+    } else {
+      direction = 0
+    }
+    return swing
+  }
+}
+
+/// Recognises a nod (yes) and a shake (no) from the head's up-down and left-right angles,
+/// as patterns of swings (see `SwingTracker`).
 ///
-/// - A nod is one quick down-and-up movement. Up-and-down does not count: glancing up at the
-///   person across the table and back is exactly that movement.
-/// - A shake is a quick movement to one side and then about as far to the other. One turn to
-///   the side and back is not a shake: that is what looking at someone beside you looks like.
+/// - A nod is a quick swing down followed at once by a swing back up. Up and then down does
+///   not count: glancing up at the person across the table and back is exactly that
+///   movement. Stopping at the bottom does not count either: that is looking down at the
+///   screen.
+/// - A shake is either a swing to one side and then past the starting point to the other,
+///   or three swings back and forth, within a few seconds, so slow and vigorous shakes both
+///   count. Turning to look at someone and back reaches only one side, and is not a shake.
 /// - A movement that goes about as far on the other axis is neither.
 /// - More bobs right after a nod are the same nod, and more swings after a shake are the
 ///   same shake. The other gesture is never held back, so a shake can take a nod back at once.
@@ -134,30 +206,39 @@ public struct HeadGestureRecognizer: Sendable {
     case nod, shake
   }
 
-  /// How far the head must move, in radians. Smaller suits people with little movement.
+  /// How big a swing must be, in radians. Smaller suits people with little movement.
   public var threshold: Double {
     didSet {
-      pitch.threshold = threshold
-      yaw.threshold = threshold
+      pitch.hysteresis = Self.hysteresis(for: threshold)
+      yaw.hysteresis = Self.hysteresis(for: threshold)
     }
   }
 
-  /// The two halves of a shake must fall within this long.
-  public var shakeWindow: TimeInterval = 1.6
+  /// The swing down of a nod takes no longer than this; the swing back up, which often
+  /// overshoots, no longer than `longestNodReturn`; the whole nod no longer than `longestNod`.
+  /// Measured: one deliberate nod went down 10 degrees in 0.3 s and up 24 in 0.8 s.
+  public var longestNodSwing: TimeInterval = 0.6
+  public var longestNodReturn: TimeInterval = 0.9
+  public var longestNod: TimeInterval = 1.3
+  /// Each swing of a shake, and the whole shake.
+  public var longestShakeSwing: TimeInterval = 1.3
+  public var longestShake: TimeInterval = 2.8
   /// After a gesture, the same gesture does not count again for this long, and for as long
   /// as the same movement carries on.
   public var quietTime: TimeInterval = 0.5
-  /// A nod, down and back up, takes no longer than this.
-  public var longestNod: TimeInterval = 0.9
   /// The other axis may move at most this fraction of the gesture's own size.
   public var purity = 0.75
 
-  private var pitch: ExcursionDetector
-  private var yaw: ExcursionDetector
-  private var lastSide: ExcursionDetector.Excursion?
+  private var pitch: SwingTracker
+  private var yaw: SwingTracker
+  private var lastPitchSwing: SwingTracker.Swing?
+  /// The last two left-right swings, oldest first.
+  private var yawSwings: [SwingTracker.Swing] = []
   private var nodQuietUntil: TimeInterval = 0
   private var shakeQuietUntil: TimeInterval = 0
-  /// Recent deviations on both axes, to check what the other axis did during a movement.
+  /// When the gesture last reported began: for a nod, the start of its swing down.
+  public private(set) var lastGestureStart: TimeInterval = 0
+  /// Recent angles on both axes, to check what the other axis did during a movement.
   private var recent: [Reading] = []
 
   private struct Reading: Sendable {
@@ -166,19 +247,24 @@ public struct HeadGestureRecognizer: Sendable {
     let yaw: Double
   }
 
-  /// About 7 degrees: a clear nod is 10 to 25.
-  public static let defaultThreshold = 0.12
+  /// About 8 degrees from one extreme to the other.
+  public static let defaultThreshold = 8.0 * .pi / 180
 
   public init(threshold: Double = HeadGestureRecognizer.defaultThreshold) {
     self.threshold = threshold
-    pitch = ExcursionDetector(threshold: threshold)
-    yaw = ExcursionDetector(threshold: threshold)
+    pitch = SwingTracker(hysteresis: Self.hysteresis(for: threshold))
+    yaw = SwingTracker(hysteresis: Self.hysteresis(for: threshold))
+  }
+
+  private static func hysteresis(for threshold: Double) -> Double {
+    max(0.35 * threshold, 1.2 * .pi / 180)
   }
 
   public mutating func reset() {
     pitch.reset()
     yaw.reset()
-    lastSide = nil
+    lastPitchSwing = nil
+    yawSwings = []
     recent = []
     nodQuietUntil = 0
     shakeQuietUntil = 0
@@ -188,45 +274,107 @@ public struct HeadGestureRecognizer: Sendable {
   /// `AngleUnwrapper`). Returns a gesture at the moment it completes.
   public mutating func add(time: TimeInterval, pitch pitchAngle: Double,
                            yaw yawAngle: Double) -> Gesture? {
-    let nodded = pitch.add(pitchAngle, at: time)
-    let turned = yaw.add(yawAngle, at: time)
-    recent.append(Reading(time: time, pitch: pitch.deviation, yaw: yaw.deviation))
-    recent.removeAll { time - $0.time > shakeWindow + 0.5 }
-    if let last = lastSide, time - last.start > shakeWindow { lastSide = nil }
-    // A long shake or a string of bobs is one gesture, however long it goes on.
-    if time < nodQuietUntil, nodded != nil { nodQuietUntil = time + quietTime }
-    if time < shakeQuietUntil, turned != nil { shakeQuietUntil = time + quietTime }
+    recent.append(Reading(time: time, pitch: pitchAngle, yaw: yawAngle))
+    recent.removeAll { time - $0.time > longestShake + 0.5 }
+    let pitchSwing = pitch.add(pitchAngle, at: time)
+    let yawSwing = yaw.add(yawAngle, at: time)
 
-    if let turned, time >= shakeQuietUntil {
-      if let first = lastSide, first.direction != turned.direction,
-         turned.end - first.start <= shakeWindow {
-        lastSide = nil
-        let size = min(first.peak, turned.peak)
-        // Both halves about the same size: a big turn to look at someone, overshooting a
-        // little on the way back, is not a shake.
-        let comparable = size >= 0.5 * max(first.peak, turned.peak)
-        if comparable, largest(\.pitch, from: first.start, to: turned.end) <= size * purity {
-          shakeQuietUntil = time + quietTime
-          return .shake
-        }
+    // A long shake or a string of bobs is one gesture, however long it goes on.
+    if time < nodQuietUntil, pitchSwing != nil { nodQuietUntil = time + quietTime }
+    // A shake's swings can each take over a second, so its quiet time is that long.
+    if time < shakeQuietUntil, yawSwing != nil {
+      shakeQuietUntil = time + max(quietTime, longestShakeSwing)
+    }
+
+    var found: Gesture?
+    if let newest = yawSwing {
+      let candidates = yawSwings + [newest]
+      if time >= shakeQuietUntil, isShake(candidates) {
+        shakeQuietUntil = time + max(quietTime, longestShakeSwing)
+        lastGestureStart = candidates.suffix(3).first?.start ?? time
+        yawSwings = []
+        found = .shake
       } else {
-        lastSide = turned
+        yawSwings = Array(candidates.suffix(2))
       }
     }
-
-    if let nodded, time >= nodQuietUntil, nodded.direction < 0,
-       nodded.end - nodded.start <= longestNod,
-       largest(\.yaw, from: nodded.start, to: nodded.end) <= nodded.peak * purity {
-      nodQuietUntil = time + quietTime
-      lastSide = nil
-      return .nod
+    if let second = pitchSwing {
+      if found == nil, let first = lastPitchSwing, time >= nodQuietUntil, isNod(first, second) {
+        nodQuietUntil = time + quietTime
+        lastGestureStart = first.start
+        lastPitchSwing = nil
+        found = .nod
+      } else {
+        lastPitchSwing = second
+      }
     }
-    return nil
+    return found
   }
 
-  private func largest(_ axis: KeyPath<Reading, Double>, from start: TimeInterval,
-                       to end: TimeInterval) -> Double {
-    recent.filter { $0.time >= start && $0.time <= end }.map { abs($0[keyPath: axis]) }.max() ?? 0
+  private func isNod(_ down: SwingTracker.Swing, _ up: SwingTracker.Swing) -> Bool {
+    guard down.delta <= -threshold, up.delta >= 0.5 * -down.delta,
+          up.start == down.end,
+          down.end - down.start <= longestNodSwing, up.end - up.start <= longestNodReturn,
+          up.end - down.start <= longestNod else { return false }
+    return range(\.yaw, from: down.start, to: up.end) <= -down.delta * purity
+  }
+
+  /// `swings` are the latest left-right swings, oldest first, the newest just ended.
+  private func isShake(_ swings: [SwingTracker.Swing]) -> Bool {
+    guard swings.count >= 2 else { return false }
+    let pair = Array(swings.suffix(2))
+    if isCrossingShake(pair[0], pair[1]) { return true }
+    guard swings.count == 3 else { return false }
+    return isBackAndForth(swings[0], swings[1], swings[2])
+  }
+
+  /// Out to one side, then back past where it started to the other, by a comparable amount.
+  /// A big turn that only overshoots a little on the way back is not one.
+  private func isCrossingShake(_ first: SwingTracker.Swing, _ second: SwingTracker.Swing)
+    -> Bool {
+    guard alternate([first, second]), abs(first.delta) >= threshold * 0.6,
+          abs(second.delta) >= threshold else { return false }
+    let out = abs(first.delta)
+    let past = abs(second.delta) - out
+    guard past >= threshold * 0.3, min(out, past) >= 0.4 * max(out, past) else { return false }
+    return pure([first, second])
+  }
+
+  /// Three swings back and forth with no pause, the middle one full size and the outer two
+  /// comparable to it: a vigorous shake, wherever it is centred.
+  private func isBackAndForth(_ first: SwingTracker.Swing, _ middle: SwingTracker.Swing,
+                              _ last: SwingTracker.Swing) -> Bool {
+    let swings = [first, middle, last]
+    guard alternate(swings), abs(middle.delta) >= threshold,
+          min(abs(first.delta), abs(last.delta)) >= 0.4 * abs(middle.delta) else {
+      return false
+    }
+    return pure(swings)
+  }
+
+  /// Consecutive (no pause between), alternating in direction, each and all quick enough.
+  private func alternate(_ swings: [SwingTracker.Swing]) -> Bool {
+    for (a, b) in zip(swings, swings.dropFirst()) {
+      guard a.delta * b.delta < 0, b.start == a.end else { return false }
+    }
+    guard let first = swings.first, let last = swings.last,
+          last.end - first.start <= longestShake else { return false }
+    return swings.allSatisfy { $0.end - $0.start <= longestShakeSwing }
+  }
+
+  /// The head did not move up and down about as much at the same time.
+  private func pure(_ swings: [SwingTracker.Swing]) -> Bool {
+    guard let first = swings.first, let last = swings.last else { return false }
+    let smallest = swings.map { abs($0.delta) }.min() ?? 0
+    return range(\.pitch, from: first.start, to: last.end) <= smallest * purity
+  }
+
+  /// How far an axis moved, extreme to extreme, during a stretch of time.
+  private func range(_ axis: KeyPath<Reading, Double>, from start: TimeInterval,
+                     to end: TimeInterval) -> Double {
+    let values = recent.filter { $0.time >= start && $0.time <= end }.map { $0[keyPath: axis] }
+    guard let low = values.min(), let high = values.max() else { return 0 }
+    return high - low
   }
 }
 
@@ -238,7 +386,10 @@ public struct BlinkRecognizer: Sendable {
   public var closedLevel = 0.7
   /// Must drop below this to count as open again, so a flutter is not two blinks.
   public var openLevel = 0.4
-  public var shortest: TimeInterval = 0.45
+  /// Measured on a device: natural blinks stayed under about 0.25 s; deliberate ones, made
+  /// without any guidance, lasted 0.27 to 0.55 s. The screen says when the eyes have been
+  /// closed long enough, so this need not be generous.
+  public var shortest: TimeInterval = 0.35
   public var longest: TimeInterval = 1.5
 
   private var closedSince: TimeInterval?
@@ -247,6 +398,11 @@ public struct BlinkRecognizer: Sendable {
 
   public mutating func reset() {
     closedSince = nil
+  }
+
+  /// How long the eyes have been closed, or nil while they are open.
+  public func closedFor(at time: TimeInterval) -> TimeInterval? {
+    closedSince.map { time - $0 }
   }
 
   /// Feeds how closed the eyes are (the less closed of the two). True when a deliberate

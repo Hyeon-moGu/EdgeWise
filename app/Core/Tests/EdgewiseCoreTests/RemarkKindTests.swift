@@ -2,6 +2,29 @@ import EdgewiseCore
 import XCTest
 
 final class RemarkKindTests: XCTestCase {
+  func testTheFocusIsTheLastQuestion() {
+    XCTAssertEqual(RemarkKind.focus(of: "Emily called. Do you want to go to the game, or stay home?"),
+                   "Do you want to go to the game, or stay home?")
+    XCTAssertEqual(RemarkKind.focus(of: "How are you? Did you take your medicine?"),
+                   "Did you take your medicine?")
+    XCTAssertEqual(RemarkKind.focus(of: "Should I open the window a little?"),
+                   "Should I open the window a little?")
+  }
+
+  func testWithoutAQuestionTheFocusIsTheLastSentence() {
+    XCTAssertEqual(RemarkKind.focus(of: "I got the job! We start on Monday."),
+                   "We start on Monday.")
+    XCTAssertEqual(RemarkKind.focus(of: "the insurance company denied it again"),
+                   "the insurance company denied it again")
+  }
+
+  func testAVeryLongSentenceKeepsItsEnd() {
+    let long = (1 ... 40).map { "word\($0)" }.joined(separator: " ")
+    let focus = RemarkKind.focus(of: long)
+    XCTAssertEqual(focus.split(separator: " ").count, 30)
+    XCTAssertTrue(focus.hasSuffix("word40"))
+  }
+
   func testYesNoQuestions() {
     XCTAssertEqual(RemarkKind.classify("Do you want some tea?"), .yesNo)
     XCTAssertEqual(RemarkKind.classify("Can you pass me the remote?"), .yesNo)

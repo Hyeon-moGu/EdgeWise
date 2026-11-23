@@ -26,10 +26,26 @@ public enum HintExpansion {
   /// The two lines that end the prompt. The last line keeps the wording the on-device model
   /// was measured to follow ("... the user could say, numbered 1 to 4, one per line"): it held
   /// the format only when that line closed every turn.
-  public static func request(for hint: String) -> String {
-    """
-    The user typed these words for what they want to say: \(hint)
-    Give four different replies the user could say that mean this, numbered 1 to 4, one per line.
+  ///
+  /// Measured on iPadOS 27, each wording in turn:
+  /// - "The user typed these words for what they want to say": the on-device model handed
+  ///   the words back four times ("Morning." x4) and Gemini read "morning" as a greeting.
+  /// - "The user's idea for a reply": full sentences, but each started with the word
+  ///   ("Morning, I'll check first.").
+  /// - The same with a worked example: the example was copied, in shape ("I want morning
+  ///   now, can we wait?") or word for word ("I'm too tired now, can we go later.").
+  /// - No example, "use the idea inside the answer": the model drifted to the notes about
+  ///   the user and stopped answering the question ("Morning, I watch Mariners games").
+  /// - The remark quoted in the last line (kept): the sentences answered the question, but
+  ///   most put the idea in front ("Morning, I can come tomorrow.").
+  /// - Listing the words and saying "never at the start": no better, and the answers
+  ///   wandered off the question again ("Morning, I want tea in the morning.").
+  /// The small model's phrasing is the limit here, not the wording of the request.
+  public static func request(for hint: String, answering remark: String?) -> String {
+    let target = remark.map { "to \"\(clean($0) ?? $0)\"" } ?? "to the other person"
+    return """
+    The user's answer must include this idea: "\(hint)"
+    Give four different replies the user could say \(target), numbered 1 to 4, one per line, each a full sentence of 5 to 12 words that answers it and includes the idea.
     """
   }
 

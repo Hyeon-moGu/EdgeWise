@@ -186,12 +186,12 @@ struct OnboardingView: View {
       }
       ChoiceCard(selected: usesScanning, symbol: "face.smiling",
                  title: "Without touching",
-                 detail: "Nod for yes and shake for no, or blink once for yes and twice for no. A single switch that taps the screen works too.") {
+                 detail: "Nod for yes and shake for no. A single switch that taps the screen works too.") {
         usesScanning = true
       }
       if usesScanning {
         Text(FaceSwitch.isSupported
-          ? "Edgewise will ask to use the front camera. The image is analysed on this device and never saved. Choose between nodding, blinking and a tap under Access."
+          ? "Edgewise will ask to use the front camera. The image is analysed on this device and never saved. Choose between nodding and a tap under Access."
           : "This device has no face-tracking camera, so replies are highlighted in turn and a tap anywhere picks one.")
           .font(.subheadline)
           .foregroundStyle(.secondary)

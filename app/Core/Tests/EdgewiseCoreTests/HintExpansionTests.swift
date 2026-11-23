@@ -32,13 +32,18 @@ final class HintExpansionTests: XCTestCase {
   // MARK: - The request
 
   func testTheRequestCarriesTheHintAndEndsWithTheFormatLine() {
-    let request = HintExpansion.request(for: "morning")
+    let request = HintExpansion.request(for: "morning",
+                                        answering: "Do you want to come to the clinic tomorrow?")
     let lines = request.components(separatedBy: "\n")
     XCTAssertEqual(lines.count, 2)
-    XCTAssertTrue(lines[0].hasSuffix(": morning"))
+    XCTAssertTrue(lines[0].hasSuffix(": \"morning\""))
+    // The remark being answered is quoted where the small model attends most.
+    XCTAssertTrue(lines[1].contains("\"Do you want to come to the clinic tomorrow?\""))
     // The on-device model kept the format only when this wording closed the turn.
-    XCTAssertTrue(lines[1].contains("the user could say"))
-    XCTAssertTrue(lines[1].hasSuffix("numbered 1 to 4, one per line."))
+    XCTAssertTrue(lines[1].contains(", numbered 1 to 4, one per line"))
+    // With nothing to answer, the request still reads.
+    XCTAssertTrue(HintExpansion.request(for: "morning", answering: nil)
+      .contains("could say to the other person, numbered"))
   }
 
   // MARK: - Checking the replies

@@ -12,6 +12,10 @@ struct EdgewiseApp: App {
     // console for each simulator or device.
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
+      // The scripted conversation starts straight away, without the introduction.
+      if ProcessInfo.processInfo.arguments.contains("-partnerscript") {
+        UserDefaults.standard.set(true, forKey: "hasOnboarded")
+      }
     #endif
     // Reads GoogleService-Info.plist from the app bundle.
     FirebaseApp.configure()
@@ -34,15 +38,20 @@ struct EdgewiseApp: App {
               await model.runSelfTest()
               return
             }
+            if ProcessInfo.processInfo.arguments.contains("-partnerscript") {
+              await model.engine.prepare()
+              await AppConfig.shared.refresh()
+              let arguments = ProcessInfo.processInfo.arguments
+              await model.runPartnerScript(blinks: arguments.contains("-blinks"),
+                                           gaze: arguments.contains("-gaze"),
+                                           point: arguments.contains("-point"))
+              return
+            }
           #endif
-          // Start the conversation session first: on-device it needs no network, and it is
-          // the slow part. If Remote Config then brings different instructions, start over.
+          // Load the on-device model first: it needs no network, and it is the slow part.
+          // Instructions from Remote Config apply from the next request on.
           await model.engine.prepare()
-          let before = AppConfig.shared.replyInstructions
           await AppConfig.shared.refresh()
-          if AppConfig.shared.replyInstructions != before {
-            await model.engine.resetConversation()
-          }
         }
     }
   }

@@ -125,7 +125,7 @@ public enum RemarkKind: String, Sendable {
     case .open:
       "1 and 2 are two different short answers, 3 asks a new question back, 4 does not know."
     case .statement:
-      "1 responds warmly to what they said, 2 says how the user feels about it, 3 asks a question about it, 4 proposes a next step."
+      "1 reacts to what they said, 2 says how the user feels about it, 3 asks a question about it, 4 proposes a next step."
     case .scene:
       "1 and 2 are two different comments on what the user sees, 3 asks a question about it, 4 asks for something else."
     }
@@ -134,22 +134,7 @@ public enum RemarkKind: String, Sendable {
   /// Decides the kind from the wording alone. Rules rather than a model call: it is instant,
   /// it never fails, and the small on-device model was unreliable at branching by itself.
   public static func classify(_ remark: String) -> RemarkKind {
-    // Split into sentences, keeping the question mark so "How are you? Did you eat?" gives
-    // two questions rather than one.
-    var sentences: [String] = []
-    var current = ""
-    for character in remark.lowercased() {
-      if ".!?\n".contains(character) {
-        if character == "?" { current.append(character) }
-        let trimmed = current.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty, trimmed != "?" { sentences.append(trimmed) }
-        current = ""
-      } else {
-        current.append(character)
-      }
-    }
-    let rest = current.trimmingCharacters(in: .whitespaces)
-    if !rest.isEmpty { sentences.append(rest) }
+    let sentences = split(remark.lowercased())
     // The last question in the remark is what needs answering ("Emily called. Do you want …?").
     guard let question = sentences.last(where: isQuestion) else { return .statement }
 
@@ -161,6 +146,44 @@ public enum RemarkKind: String, Sendable {
     if padded.hasPrefix(" how about ") || padded.hasPrefix(" what about ") { return .yesNo }
     if let first = words.first, openers.contains(first) { return .open }
     return .yesNo
+  }
+
+  /// The part of a remark a reply has to answer: its last question, or its last sentence
+  /// when it asks nothing ("Emily called. Do you want to come?" -> "Do you want to come?").
+  ///
+  /// Quoted in the line that ends every request. Measured on the on-device model: after a
+  /// question the user left unanswered (tea or coffee), the next one ("Should I open the
+  /// window a little?") got "Yes, I need more tea." The small model attends most to the
+  /// last line, so naming the remark there keeps the replies on it.
+  public static func focus(of remark: String) -> String {
+    let sentences = split(remark, keepingCase: true)
+    let chosen = sentences.last(where: { isQuestion($0.lowercased()) }) ?? sentences.last
+      ?? remark.trimmingCharacters(in: .whitespacesAndNewlines)
+    // A very long sentence keeps its end, where the question usually is.
+    let words = chosen.split(separator: " ")
+    return words.count > 30 ? words.suffix(30).joined(separator: " ") : chosen
+  }
+
+  /// Splits into sentences, keeping the question mark so "How are you? Did you eat?" gives
+  /// two questions rather than one.
+  private static func split(_ text: String, keepingCase: Bool = false) -> [String] {
+    var sentences: [String] = []
+    var current = ""
+    for character in text {
+      if ".!?\n".contains(character) {
+        if character == "?" || (keepingCase && character != "\n") { current.append(character) }
+        let trimmed = current.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, trimmed != "?", trimmed.count > 1 || !".!".contains(trimmed) {
+          sentences.append(trimmed)
+        }
+        current = ""
+      } else {
+        current.append(character)
+      }
+    }
+    let rest = current.trimmingCharacters(in: .whitespaces)
+    if !rest.isEmpty { sentences.append(rest) }
+    return sentences
   }
 
   private static func isQuestion(_ sentence: String) -> Bool {
