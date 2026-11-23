@@ -1,0 +1,12 @@
+.DS_Store
+
+# Build output and Xcode user state
+build/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Firebase configuration: add your own
+GoogleService-Info.plist

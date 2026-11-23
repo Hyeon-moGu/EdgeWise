@@ -1,0 +1,48 @@
+name: Edgewise
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    # 12.19 is the last line with the HybridModel API that builds on Xcode 26.2;
+    # 13.x replaced it with an API that needs Xcode 27.
+    exactVersion: 12.19.0
+  # Pure logic (remark kinds, reply and fact parsing), tested on a Mac with `swift test`.
+  EdgewiseCore:
+    path: Core
+targets:
+  Edgewise:
+    type: application
+    platform: iOS
+    sources:
+      - Edgewise
+    dependencies:
+      - package: EdgewiseCore
+      - package: Firebase
+        product: FirebaseAILogic
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAppCheck
+      - package: Firebase
+        product: FirebaseRemoteConfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.edgewise.hm
+        INFOPLIST_KEY_CFBundleDisplayName: Edgewise
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Listens to the person you are talking with so replies can be suggested. Speech is turned into text on this device and the audio is not stored."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Used for two things you turn on yourself. Look: a photo of what is in front of you is sent to Google's Gemini model to be described. Face gestures: the front camera is analysed on this device to detect your select signal. Nothing is stored."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Turns the other person's speech into text on this device."
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: N3MLWMGLS8
