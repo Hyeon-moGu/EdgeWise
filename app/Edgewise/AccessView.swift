@@ -259,8 +259,8 @@ private struct SignalPractice: View {
     }
     switch method {
     case .nodShake:
-      return String(format: "Up-down %+.0f°   left-right %+.0f°",
-                    reading.pitch * 180 / .pi, reading.yaw * 180 / .pi)
+      // Degrees meant nothing to the person trying it; the signal it sees is shown above.
+      return "Face in view. Nod or shake to try it."
     case .blinks, .tapScan:
       return String(format: "Eyes %.0f%% closed", reading.eyesClosed * 100)
     }

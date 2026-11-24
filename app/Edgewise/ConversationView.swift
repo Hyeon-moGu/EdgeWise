@@ -24,6 +24,14 @@ struct ConversationView: View {
   /// The user's "Use the cloud model" switch, set in Memory > Activity.
   @AppStorage(ReplyEngine.cloudKey) private var cloudAllowed = true
   @State private var confirmingStartOver = false
+  /// True for a few seconds after Listen is turned on mid-conversation.
+  @State private var announcingListening = false
+  @State private var listeningNoticeTask: Task<Void, Never>?
+  /// Off by default: seconds and "Ready before they finished" are for demonstrations, set
+  /// in Memory > Activity.
+  @AppStorage("showRouteDetails") private var showRouteDetails = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .title) private var scaledCardHeight: CGFloat = 248
 
   private enum Sheet: String, Identifiable {
     case memory, access, typeToSpeak, partnerWords
@@ -64,6 +72,8 @@ struct ConversationView: View {
     .padding(compact ? 14 : 24)
     .background(Theme.background.ignoresSafeArea())
     .fontDesign(.rounded)
+    // Text follows the user's size setting up to the point where four tiles still fit.
+    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     .animation(.snappy(duration: 0.22), value: model.replies)
     .animation(.snappy(duration: 0.22), value: model.isThinking)
     .animation(.snappy(duration: 0.22), value: choosingMore)
@@ -168,6 +178,7 @@ struct ConversationView: View {
     case .typeToSpeak:
       TypeToSpeakView(suggestions: model.replies.map(\.text),
                       onSpeak: { text in model.speakTyped(text) },
+                      writesInCloud: differentGoesToCloud,
                       onExpand: { text in model.expand(text) })
     case .partnerWords:
       PartnerWordsView { text in model.partnerSaid(text) }
@@ -203,11 +214,11 @@ struct ConversationView: View {
       Text("Edgewise")
         .font(.title3.weight(.heavy))
       RoutePill(source: model.source, seconds: model.seconds,
-                withheldFacts: model.withheldFacts,
+                withheldFacts: model.withheldFacts, reason: model.routeReason,
                 onDeviceAvailable: model.engine.onDeviceAvailable,
                 cloudAllowed: cloudAllowed,
                 refreshing: model.isThinking && model.keepsTilesWhileThinking,
-                compact: compact)
+                showsTiming: showRouteDetails, compact: compact)
       if model.access.isEnabled, !compact {
         StatusChip(text: faceNotice ?? signalFeedback ?? accessHint,
                    symbol: faceNotice != nil ? "exclamationmark.triangle.fill"
@@ -230,23 +241,23 @@ struct ConversationView: View {
       }
       .font(.subheadline.weight(.semibold))
       .buttonStyle(.bordered)
-      .tint(Theme.tint(for: nil))
+      .tint(.primary)
       .accessibilityLabel("Access settings")
       .modifier(ScanFocus(focused: model.access.focusID == "bar-access", radius: 18))
       Button {
         sheet = .memory
       } label: {
         if compact {
-          Image(systemName: "brain")
+          Image(systemName: "person.text.rectangle")
             .frame(minWidth: 28, minHeight: 28)
         } else {
-          Label("Memory", systemImage: "brain")
+          Label("Memory", systemImage: "person.text.rectangle")
             .frame(minHeight: 28)
         }
       }
       .font(.subheadline.weight(.semibold))
       .buttonStyle(.bordered)
-      .tint(Theme.tint(for: nil))
+      .tint(.primary)
       .accessibilityLabel("Memory")
       Button {
         // With gaze this small button is easy to trigger by accident, and it throws the
@@ -263,7 +274,7 @@ struct ConversationView: View {
       }
       .font(.subheadline.weight(.semibold))
       .buttonStyle(.bordered)
-      .tint(Theme.tint(for: nil))
+      .tint(.primary)
       .accessibilityLabel("New conversation")
     }
   }
@@ -291,8 +302,9 @@ struct ConversationView: View {
   }
 
   private var contextText: String {
-    model.liveText ?? model.lastContext?.text
-      ?? "Pick a starter, or tap Listen and let them talk."
+    if let text = model.liveText ?? model.lastContext?.text { return text }
+    return model.listener.state == .listening ? Self.listeningNotice
+      : "Pick a starter, or tap Listen and let them talk."
   }
 
   private var listenerMessage: String? {
@@ -302,13 +314,25 @@ struct ConversationView: View {
     }
   }
 
+  /// The card keeps one height whatever it holds, so the tiles below it never move: people
+  /// reach for a tile by where it was, and a grid that shifted with every status line broke
+  /// that (its top edge sat at four different heights across the design captures).
+  private var cardHeight: CGFloat? {
+    compact ? nil : min(scaledCardHeight, 340)
+  }
+
+  /// True while the sentence the user just said is the latest thing in the conversation.
+  private var showsMessageWindow: Bool {
+    model.lastSpokenText != nil && !isLive
+  }
+
   private var conversationCard: some View {
-    VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+    VStack(alignment: .leading, spacing: compact ? 8 : 10) {
       HStack(spacing: 8) {
         Label(contextTitle, systemImage: contextSymbol)
           .font(.subheadline.weight(.bold))
           .foregroundStyle(isLive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-          .symbolEffect(.variableColor.iterative, isActive: isLive)
+          .symbolEffect(.variableColor.iterative, isActive: isLive && !reduceMotion)
         Spacer(minLength: 8)
         // For the partner or a caregiver; not part of the gaze flow.
         Button {
@@ -322,62 +346,124 @@ struct ConversationView: View {
         .tint(.secondary)
       }
 
-      Text(contextText)
-        .font(.system(size: compact ? 22 : 32, weight: .semibold))
-        .foregroundStyle(isLive || model.lastContext == nil
-          ? HierarchicalShapeStyle.secondary : .primary)
-        .lineLimit(3)
-        .minimumScaleFactor(0.6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-      if let spoken = model.lastSpokenText {
-        HStack(spacing: 10) {
-          Image(systemName: "speaker.wave.2.fill")
-            .symbolEffect(.variableColor.iterative, isActive: model.speaker.isSpeaking)
-          Text(spoken)
-            .lineLimit(2)
-          Button {
-            model.saveLastSpoken()
-          } label: {
-            Image(systemName: model.lastSpokenIsSaved ? "star.fill" : "star")
-              .frame(minWidth: 36, minHeight: 32)
-          }
-          .buttonStyle(.plain)
-          .disabled(model.lastSpokenIsSaved)
-          .accessibilityLabel(model.lastSpokenIsSaved ? "Saved to phrases" : "Save to phrases")
-        }
-        .font(.system(size: compact ? 17 : 22, weight: .semibold))
-        .foregroundStyle(Theme.tint(for: nil))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.tint(for: nil).opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+      if let spoken = model.lastSpokenText, showsMessageWindow {
+        // What the other person said steps back; what the user said is the largest thing on
+        // the card, for a partner who missed it or could not hear the voice.
+        Text(contextText)
+          .scaledFont(compact ? 16 : 20, weight: .semibold)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        messageWindow(spoken)
+      } else {
+        Text(contextText)
+          .scaledFont(compact ? 22 : 32, weight: .semibold)
+          .foregroundStyle(isLive || model.lastContext == nil
+            ? HierarchicalShapeStyle.secondary : .primary)
+          .lineLimit(compact ? 3 : 2)
+          .minimumScaleFactor(0.6)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
 
-      if model.preparedEarly || model.justLearned != nil || listenerMessage != nil
-        || model.notice != nil || model.hint != nil {
-        HStack(spacing: 8) {
-          if let hint = model.hint {
-            HintChip(hint: hint) { model.clearHint() }
-          }
-          if model.preparedEarly, !model.replies.isEmpty {
-            StatusChip(text: "Ready before they finished", symbol: "bolt.fill", tint: .orange)
-          }
-          if let learned = model.justLearned {
-            StatusChip(text: "Remembered: \(learned)", symbol: "brain", tint: .secondary)
-              .transition(.opacity)
-          }
-          if let message = listenerMessage {
-            StatusChip(text: message, symbol: "ear", tint: .secondary)
-          }
-          if let notice = model.notice {
-            StatusChip(text: notice, symbol: "exclamationmark.triangle.fill", tint: .orange)
-          }
-        }
-      }
+      // Only with a fixed height: without one (iPhone, Split View) a spacer would make the
+      // card take half the screen.
+      if cardHeight != nil { Spacer(minLength: 0) }
+      statusRow
     }
     .padding(compact ? 14 : 20)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(height: cardHeight, alignment: .top)
     .background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
+    // Anything too large for the card is cut at its edge rather than drawn over the tiles.
+    .clipShape(RoundedRectangle(cornerRadius: 24))
+    .onChange(of: model.listener.state == .listening) { _, on in
+      announceListening(on)
+    }
+  }
+
+  /// The sentence the user just said, large, labelled for the partner. The sentence itself
+  /// is plain text: with gaze and Dwell, reading a large button would press it. Saying it
+  /// again and keeping it as a phrase are two small buttons beside it.
+  private func messageWindow(_ spoken: String) -> some View {
+    HStack(alignment: .center, spacing: 12) {
+      Text("I said")
+        .scaledFont(compact ? 13 : 16, weight: .bold)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+      Text(spoken)
+        .scaledFont(compact ? 22 : 32, weight: .semibold)
+        .foregroundStyle(.primary)
+        .lineLimit(2)
+        .minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel("I said: \(spoken)")
+      Button {
+        model.sayAgain()
+      } label: {
+        Image(systemName: "speaker.wave.2.fill")
+          .scaledFont(compact ? 18 : 22, weight: .semibold)
+          .symbolEffect(.variableColor.iterative,
+                        isActive: model.speaker.isSpeaking && !reduceMotion)
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(Theme.tint(for: nil))
+      .accessibilityLabel("Say it again")
+      Button {
+        model.saveLastSpoken()
+      } label: {
+        Image(systemName: model.lastSpokenIsSaved ? "star.fill" : "star")
+          .scaledFont(compact ? 18 : 22, weight: .semibold)
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(Theme.tint(for: nil))
+      .disabled(model.lastSpokenIsSaved)
+      .accessibilityLabel(model.lastSpokenIsSaved ? "Saved to phrases" : "Save to phrases")
+    }
+  }
+
+  /// One line of status under the conversation. It keeps its height when empty, so nothing
+  /// below it moves when a status comes or goes.
+  private var statusRow: some View {
+    HStack(spacing: 8) {
+      if let hint = model.hint {
+        HintChip(hint: hint) { model.clearHint() }
+      }
+      if showRouteDetails, model.preparedEarly, !model.replies.isEmpty {
+        StatusChip(text: "Ready before they finished", symbol: "bolt.fill", tint: .orange)
+      }
+      if announcingListening, model.lastContext != nil {
+        StatusChip(text: Self.listeningNotice, symbol: "ear", tint: .secondary)
+      }
+      if let learned = model.justLearned {
+        StatusChip(text: "Remembered: \(learned)", symbol: "person.text.rectangle",
+                   tint: .secondary)
+          .transition(.opacity)
+      }
+      if let message = listenerMessage {
+        StatusChip(text: message, symbol: "ear", tint: .secondary)
+      }
+      if let notice = model.notice {
+        StatusChip(text: notice, symbol: "exclamationmark.triangle.fill", tint: .orange)
+      }
+    }
+    .frame(minHeight: 32, alignment: .leading)
+  }
+
+  /// Said to the other person when Listen starts: they are being transcribed. It does not
+  /// promise that the words stay on the iPad, because a cloud request carries recent lines.
+  private static let listeningNotice = "Listening. What you say appears here as text."
+
+  /// Shows the listening notice for a few seconds after Listen is turned on.
+  private func announceListening(_ on: Bool) {
+    listeningNoticeTask?.cancel()
+    announcingListening = on
+    guard on else { return }
+    listeningNoticeTask = Task {
+      try? await Task.sleep(for: .seconds(6))
+      if !Task.isCancelled { announcingListening = false }
+    }
   }
 
   // MARK: - Reply tiles
@@ -491,31 +577,34 @@ struct ConversationView: View {
     let pending = model.access.pendingID == id
     switch slot {
     case let .reply(reply):
-      ReplyTile(reply: reply, compact: compact, signal: signalName(for: reply, id: id)) {
+      ReplyTile(reply: reply, compact: compact, signal: signalName(for: reply, id: id),
+                reservesBadge: usesLadder) {
         model.choose(reply)
       }
       .modifier(ScanFocus(focused: focused, pending: pending, radius: Theme.tileRadius))
       .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     case let .more(intent):
-      MoreTile(intent: intent, compact: compact, signal: offerSignal(for: id)) {
+      MoreTile(intent: intent, compact: compact, signal: offerSignal(for: id),
+               goesToCloud: intent == .somethingElse && differentGoesToCloud) {
         choosingMore = false
         model.steer(intent)
       }
       .modifier(ScanFocus(focused: focused, pending: pending, radius: Theme.tileRadius))
       .opacity(dimmed(id) ? Self.dimmedOpacity : 1)
     case let .thinking(role):
-      TileSurface(tint: Theme.tint(for: role), strength: 0.06)
-        .overlay { ProgressView().controlSize(.large).tint(Theme.tint(for: role)) }
+      RoleSurface(role: role, strength: 0.06)
+        .overlay { ProgressView().controlSize(.large) }
         .overlay(alignment: .topLeading) {
-          if let role {
+          if let role, RoleBadge.shows(role) {
             RoleBadge(role: role, compact: compact)
               .opacity(0.45)
               .padding(compact ? 10 : 18)
           }
         }
+        .opacity(0.7)
     case .empty:
-      TileSurface(tint: .secondary, strength: 0.04)
+      PlainSurface().opacity(0.5)
     }
   }
 
@@ -551,7 +640,8 @@ struct ConversationView: View {
             if index < layout.items.count {
               let id = phraseID(index, layout.items[index])
               ReplyTile(reply: Reply(text: layout.items[index]), compact: compact,
-                        phrase: true, signal: offerSignal(for: id)) {
+                        phrase: true, signal: offerSignal(for: id),
+                        reservesBadge: usesLadder) {
                 phrasePage = nil
                 model.speakPhrase(layout.items[index])
               }
@@ -609,17 +699,19 @@ struct ConversationView: View {
       }
     }
 
+    /// Only Help is coloured, so red always means Help.
     var tint: Color {
-      switch self {
-      case .different: Theme.tint(for: .neither)
-      case .yesNo: Theme.tint(for: .ask)
-      case .phrases: Theme.tint(for: nil)
-      case .help: Theme.alert
-      }
+      self == .help ? Theme.alert : .primary
     }
 
     /// False for the ones that only change the screen.
     var speaks: Bool { self == .yesNo || self == .help }
+  }
+
+  /// True when "Different replies" asks Gemini first, so the button can say so: choosing it
+  /// is the user's consent to send the conversation.
+  private var differentGoesToCloud: Bool {
+    cloudAllowed && model.engine.onDeviceAvailable
   }
 
   private func menuEnabled(_ item: MenuItem) -> Bool {
@@ -645,7 +737,9 @@ struct ConversationView: View {
           ForEach(0 ..< 2, id: \.self) { column in
             let item = items[row * 2 + column]
             let enabled = menuEnabled(item)
-            OptionTile(title: item.title, symbol: item.symbol, tint: item.tint,
+            let toCloud = item == .different && differentGoesToCloud
+            OptionTile(title: toCloud ? "Different replies · cloud" : item.title,
+                       symbol: toCloud ? "cloud" : item.symbol, tint: item.tint,
                        compact: compact, signal: offerSignal(for: item.id)) {
               runMenu(item)
             }
@@ -686,21 +780,23 @@ struct ConversationView: View {
   private var ladderBar: some View {
     let id = Self.ladderBarID
     let radius: CGFloat = compact ? 16 : 20
-    let tint = Theme.tint(for: nil)
     return Button(action: ladderBarAction) {
       HStack(spacing: 10) {
         Image(systemName: ladderBarGoesBack ? "arrow.uturn.backward" : "ellipsis.circle")
         Text(ladderBarTitle)
         Spacer(minLength: 8)
         if let signal = offerSignal(for: id) {
-          SignalBadge(text: signal, tint: tint, compact: compact)
+          SignalBadge(text: signal, tint: Theme.tint(for: nil), compact: compact)
         }
       }
-      .font(.system(size: compact ? 17 : 22, weight: .semibold))
-      .foregroundStyle(tint)
+      .scaledFont(compact ? 17 : 22, weight: .semibold)
+      .foregroundStyle(.primary)
       .padding(.horizontal, compact ? 14 : 22)
       .frame(maxWidth: .infinity, minHeight: compact ? 48 : 64)
-      .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: radius))
+      .background(Theme.card, in: RoundedRectangle(cornerRadius: radius))
+      .overlay {
+        RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.outline, lineWidth: 1.5)
+      }
       .contentShape(RoundedRectangle(cornerRadius: radius))
     }
     .buttonStyle(TileButtonStyle())
@@ -897,9 +993,8 @@ struct ConversationView: View {
     let method = model.access.method
     guard method.usesFace else { return "Scanning · \(method.title)" }
     // Kept short: the top bar has room for about thirty characters beside the buttons.
-    if model.access.pendingID != nil {
-      return method == .nodShake ? "Saying it · Shake to stop" : "Saying it · Blink to change"
-    }
+    // How to stop it is written on the tile itself, where the user is looking.
+    if model.access.pendingID != nil { return "Saying it" }
     if model.access.answersDirectly {
       return "\(method.yesName): yes · \(method.noName): no"
     }
@@ -922,8 +1017,10 @@ struct ConversationView: View {
 
   private static let dimmedOpacity = 0.4
 
-  /// "Say this? Nod" on the item on offer, until it is about to be said.
+  /// "Say this? Nod" on the item on offer; "Shake to stop" once it is about to be said.
   private func offerSignal(for id: String) -> String? {
+    guard usesLadder else { return nil }
+    if model.access.pendingID == id { return SignalBadge.stopCue(model.access.method.noName) }
     guard offering, model.access.focusID == id, model.access.pendingID == nil else { return nil }
     let yes = model.access.method.yesName
     return speaks(id) ? "Say this? \(yes)" : "\(yes) to choose"
@@ -933,6 +1030,7 @@ struct ConversationView: View {
   /// a yes-or-no question is answered directly, "Say this? Nod" on the reply on offer.
   private func signalName(for reply: Reply, id: String) -> String? {
     guard usesLadder else { return nil }
+    if model.access.pendingID == id { return SignalBadge.stopCue(model.access.method.noName) }
     guard model.access.answersDirectly else { return offerSignal(for: id) }
     switch reply.role {
     case .yes: return model.access.method.yesName
@@ -947,12 +1045,13 @@ struct ConversationView: View {
   private var idleMessage: some View {
     VStack(spacing: 10) {
       Image(systemName: model.listener.state == .listening ? "waveform" : "ear")
-        .font(.system(size: compact ? 30 : 44, weight: .semibold))
-        .symbolEffect(.variableColor.iterative, isActive: model.listener.state == .listening)
+        .scaledFont(compact ? 30 : 44, weight: .semibold)
+        .symbolEffect(.variableColor.iterative,
+                      isActive: model.listener.state == .listening && !reduceMotion)
       Text(model.listener.state == .listening
         ? "Listening for their reply"
         : "Tap Listen to hear their reply")
-        .font(.system(size: compact ? 18 : 24, weight: .semibold))
+        .scaledFont(compact ? 18 : 24, weight: .semibold)
     }
     .foregroundStyle(.secondary)
     .multilineTextAlignment(.center)
@@ -969,9 +1068,10 @@ struct ConversationView: View {
 
   private var actionButtons: [RailAction] {
     [
+      // Indigo while on, like Back: red is kept for Help alone.
       RailAction(key: "listen", title: listening ? "Listening" : "Listen",
                  symbol: listening ? "waveform" : "ear",
-                 tint: listening ? Theme.alert : Theme.tint(for: nil),
+                 tint: Theme.tint(for: nil),
                  prominent: listening, animated: model.listener.state == .listening,
                  enabled: true) {
         Task { await model.toggleListening() }
@@ -996,7 +1096,7 @@ struct ConversationView: View {
         phrasePage = phrasePage == nil ? 0 : nil
       },
       RailAction(key: "help", title: "Help", symbol: "bell.fill", tint: Theme.alert,
-                 prominent: false, animated: false, enabled: true) { model.callForHelp() },
+                 prominent: true, animated: false, enabled: true) { model.callForHelp() },
     ]
   }
 
@@ -1042,6 +1142,15 @@ enum Theme {
   static let alert = Color(red: 0.86, green: 0.18, blue: 0.24)
   /// The scanning highlight: a colour no tile uses, so it reads as "the cursor".
   static let scan = Color(red: 0.98, green: 0.62, blue: 0.04)
+  /// The outline of a plain tile or button.
+  static let outline = Color(.systemGray3)
+
+  /// True for the roles whose colour carries meaning: green yes and red no are a convention a
+  /// partner can point to ("the green one"). Every other tile is a plain card, so colour
+  /// keeps meaning something.
+  static func isColoured(_ role: SlotRole?) -> Bool {
+    role == .yes || role == .no
+  }
 
   /// One colour per role, used for the tile's tint and badge everywhere. Each has a darker
   /// value for light backgrounds and a lighter one for dark, so labels stay readable in both.
@@ -1073,25 +1182,95 @@ enum Theme {
 private struct TileSurface: View {
   let tint: Color
   var strength: Double = 0.16
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
+    let increased = contrast == .increased
     RoundedRectangle(cornerRadius: Theme.tileRadius)
-      .fill(tint.opacity(strength))
+      .fill(tint.opacity(increased ? strength / 2 : strength))
       .overlay {
         RoundedRectangle(cornerRadius: Theme.tileRadius)
-          .strokeBorder(tint.opacity(strength * 3.4), lineWidth: 2)
+          .strokeBorder(increased ? tint : tint.opacity(strength * 3.4),
+                        lineWidth: increased ? 3 : 2)
       }
   }
 }
 
+/// A plain white card with a grey outline: every tile whose colour would carry no meaning.
+private struct PlainSurface: View {
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let increased = contrast == .increased
+    RoundedRectangle(cornerRadius: Theme.tileRadius)
+      .fill(Theme.card)
+      .overlay {
+        RoundedRectangle(cornerRadius: Theme.tileRadius)
+          .strokeBorder(increased ? Color.primary : Theme.outline,
+                        lineWidth: increased ? 3 : 1.5)
+      }
+  }
+}
+
+/// The surface of a reply tile: coloured for yes and no, plain for everything else.
+private struct RoleSurface: View {
+  let role: SlotRole?
+  var strength: Double = 0.16
+
+  var body: some View {
+    if Theme.isColoured(role) {
+      TileSurface(tint: Theme.tint(for: role), strength: strength)
+    } else {
+      PlainSurface()
+    }
+  }
+}
+
+/// "Yes" or "No" on the tile a nod or a shake says. Other tiles carry no label: the sentence
+/// is what the user reads, and "FIRST ONE" or "SOMETHING ELSE" only competed with it. A reply
+/// the user gave before keeps "Last time", because it says the words are their own.
 private struct RoleBadge: View {
   let role: SlotRole
   let compact: Bool
 
+  static func shows(_ role: SlotRole?) -> Bool {
+    Theme.isColoured(role) || role == .usual
+  }
+
+  private var title: String {
+    switch role {
+    case .yes: "Yes"
+    case .no: "No"
+    default: "Last time"
+    }
+  }
+
   var body: some View {
-    Label(role.title, systemImage: role.symbol)
-      .font(.system(size: compact ? 11 : 15, weight: .heavy))
-      .foregroundStyle(Theme.tint(for: role))
+    Label(title, systemImage: role.symbol)
+      .scaledFont(compact ? 14 : 18, weight: .bold)
+      .foregroundStyle(Theme.isColoured(role) ? Theme.tint(for: role) : .secondary)
+  }
+}
+
+/// A fixed point size that still follows the user's text size setting.
+private struct ScaledFont: ViewModifier {
+  @ScaledMetric private var size: CGFloat
+  private let weight: Font.Weight
+
+  init(size: CGFloat, weight: Font.Weight) {
+    _size = ScaledMetric(wrappedValue: size, relativeTo: size >= 24 ? .title : .body)
+    self.weight = weight
+  }
+
+  func body(content: Content) -> some View {
+    content.font(.system(size: size, weight: weight))
+  }
+}
+
+extension View {
+  /// `.font(.system(size:weight:))` that grows and shrinks with Dynamic Type.
+  func scaledFont(_ size: CGFloat, weight: Font.Weight = .regular) -> some View {
+    modifier(ScaledFont(size: size, weight: weight))
   }
 }
 
@@ -1102,30 +1281,36 @@ private struct ReplyTile: View {
   var phrase = false
   /// The signal that says this tile ("Nod", "Shake"), shown while it answers directly.
   var signal: String?
+  /// True with nods and shakes, where a signal badge can appear on any tile: the space is
+  /// kept so the sentence does not jump when "Say this?" or "Shake to stop" arrives.
+  var reservesBadge = false
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
       Text(reply.text)
-        .font(.system(size: compact ? (phrase ? 18 : 22) : (phrase ? 30 : 36),
-                      weight: .semibold))
+        .scaledFont(compact ? (phrase ? 18 : 22) : (phrase ? 30 : 36), weight: .semibold)
         .multilineTextAlignment(.center)
-        .minimumScaleFactor(0.45)
+        .minimumScaleFactor(0.6)
         .foregroundStyle(.primary)
         .padding(.horizontal, compact ? 12 : 28)
-        .padding(.top, reply.role == nil ? (compact ? 12 : 24) : (compact ? 30 : 48))
+        .padding(.top, RoleBadge.shows(reply.role) || signal != nil || reservesBadge
+          ? (compact ? 30 : 48) : (compact ? 12 : 24))
         .padding(.bottom, compact ? 12 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { TileSurface(tint: Theme.tint(for: reply.role)) }
+        .background { RoleSurface(role: reply.role) }
         .overlay(alignment: .topLeading) {
-          if let role = reply.role {
+          if let role = reply.role, RoleBadge.shows(role) {
             RoleBadge(role: role, compact: compact)
               .padding(compact ? 10 : 18)
           }
         }
         .overlay(alignment: .topTrailing) {
           if let signal {
-            SignalBadge(text: signal, tint: Theme.tint(for: reply.role), compact: compact)
+            SignalBadge(text: signal,
+                        tint: Theme.isColoured(reply.role) ? Theme.tint(for: reply.role)
+                          : Theme.tint(for: nil),
+                        compact: compact)
               .padding(compact ? 8 : 14)
           }
         }
@@ -1148,19 +1333,18 @@ private struct PageTile: View {
     Button(action: action) {
       VStack(spacing: compact ? 6 : 12) {
         Image(systemName: "arrow.right.circle.fill")
-          .font(.system(size: compact ? 28 : 44, weight: .semibold))
+          .scaledFont(compact ? 28 : 44, weight: .semibold)
         Text("More phrases")
-          .font(.system(size: compact ? 16 : 24, weight: .semibold))
+          .scaledFont(compact ? 16 : 24, weight: .semibold)
         Text("Page \(page) of \(of)")
-          .font(.system(size: compact ? 12 : 15, weight: .semibold))
+          .scaledFont(compact ? 12 : 15, weight: .semibold)
           .foregroundStyle(.secondary)
       }
-      .foregroundStyle(Theme.tint(for: nil))
+      .foregroundStyle(.primary)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background {
         RoundedRectangle(cornerRadius: Theme.tileRadius)
-          .strokeBorder(Theme.tint(for: nil).opacity(0.6),
-                        style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+          .strokeBorder(Theme.outline, style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
       }
       .contentShape(RoundedRectangle(cornerRadius: Theme.tileRadius))
     }
@@ -1174,6 +1358,8 @@ private struct MoreTile: View {
   let intent: Direction
   let compact: Bool
   var signal: String?
+  /// True when a fresh set is asked of the cloud model first.
+  var goesToCloud = false
   let action: () -> Void
 
   private var title: String {
@@ -1181,15 +1367,16 @@ private struct MoreTile: View {
     case .yes: "More ways to say yes"
     case .no: "More ways to say no"
     case .askBack: "More questions to ask"
-    case .somethingElse: "A fresh set of replies"
+    case .somethingElse: goesToCloud ? "A fresh set from the cloud" : "A fresh set of replies"
     }
   }
 
   private var symbol: String {
-    intent == .somethingElse ? "arrow.triangle.2.circlepath" : intent.symbol
+    guard intent == .somethingElse else { return intent.symbol }
+    return goesToCloud ? "cloud" : "arrow.triangle.2.circlepath"
   }
 
-  private var tint: Color { Theme.tint(for: intent.role) }
+  private var tint: Color { Theme.isColoured(intent.role) ? Theme.tint(for: intent.role) : .primary }
 
   var body: some View {
     OptionTile(title: title, symbol: symbol, tint: tint, compact: compact, signal: signal,
@@ -1211,9 +1398,9 @@ private struct OptionTile: View {
     Button(action: action) {
       VStack(spacing: compact ? 8 : 14) {
         Image(systemName: symbol)
-          .font(.system(size: compact ? 28 : 46, weight: .semibold))
+          .scaledFont(compact ? 28 : 46, weight: .semibold)
         Text(title)
-          .font(.system(size: compact ? 18 : 28, weight: .semibold))
+          .scaledFont(compact ? 18 : 28, weight: .semibold)
           .multilineTextAlignment(.center)
           .minimumScaleFactor(0.6)
       }
@@ -1222,13 +1409,14 @@ private struct OptionTile: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background {
         RoundedRectangle(cornerRadius: Theme.tileRadius)
-          .strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
-          .background(tint.opacity(0.06),
-                      in: RoundedRectangle(cornerRadius: Theme.tileRadius))
+          .strokeBorder(tint == .primary ? Theme.outline : tint.opacity(0.6),
+                        style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+          .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.tileRadius))
       }
       .overlay(alignment: .topTrailing) {
         if let signal {
-          SignalBadge(text: signal, tint: tint, compact: compact)
+          SignalBadge(text: signal, tint: tint == .primary ? Theme.tint(for: nil) : tint,
+                      compact: compact)
             .padding(compact ? 8 : 14)
         }
       }
@@ -1245,13 +1433,18 @@ private struct SignalBadge: View {
   let tint: Color
   let compact: Bool
 
+  /// "Shake to stop" belongs to the countdown ring, so it takes the ring's colour.
+  static func stopCue(_ signal: String) -> String { "\(signal) to stop" }
+
+  private var stops: Bool { text.hasSuffix(" to stop") }
+
   var body: some View {
     Text(text)
-      .font(.system(size: compact ? 11 : 15, weight: .heavy))
+      .scaledFont(compact ? 12 : 16, weight: .heavy)
       .foregroundStyle(.white)
       .padding(.horizontal, compact ? 8 : 12)
       .padding(.vertical, compact ? 3 : 5)
-      .background(tint, in: Capsule())
+      .background(stops ? Theme.scan : tint, in: Capsule())
   }
 }
 
@@ -1271,6 +1464,7 @@ struct ScanFocus: ViewModifier {
   /// when the ring is complete unless the signal is taken back.
   var pending = false
   let radius: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func body(content: Content) -> some View {
     content
@@ -1281,7 +1475,8 @@ struct ScanFocus: ViewModifier {
       .overlay {
         if pending { CountdownRing(radius: radius) }
       }
-      .scaleEffect(focused || pending ? 1.02 : 1)
+      // The ring is information and stays; the small zoom is decoration and goes.
+      .scaleEffect((focused || pending) && !reduceMotion ? 1.02 : 1)
       .animation(.easeOut(duration: 0.15), value: focused)
       .animation(.easeOut(duration: 0.15), value: pending)
   }
@@ -1325,22 +1520,29 @@ private struct RailButton: View {
   let compact: Bool
   var focused = false
   var pending = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Button(action: action.run) {
       VStack(spacing: compact ? 4 : 8) {
         Image(systemName: action.symbol)
-          .font(.system(size: compact ? 20 : 30, weight: .semibold))
-          .symbolEffect(.variableColor.iterative, isActive: action.animated)
+          .scaledFont(compact ? 20 : 30, weight: .semibold)
+          .symbolEffect(.variableColor.iterative, isActive: action.animated && !reduceMotion)
         Text(action.title)
-          .font(.system(size: compact ? 12 : 17, weight: .bold))
+          .scaledFont(compact ? 12 : 17, weight: .bold)
           .lineLimit(1)
           .minimumScaleFactor(0.7)
       }
-      .foregroundStyle(action.prominent ? Color.white : action.tint)
+      .foregroundStyle(action.prominent ? Color.white : Color.primary)
       .frame(maxWidth: .infinity, minHeight: compact ? 58 : 104)
-      .background(action.prominent ? action.tint : action.tint.opacity(0.16),
+      .background(action.prominent ? action.tint : Theme.card,
                   in: RoundedRectangle(cornerRadius: compact ? 16 : 24))
+      .overlay {
+        if !action.prominent {
+          RoundedRectangle(cornerRadius: compact ? 16 : 24)
+            .strokeBorder(Theme.outline, lineWidth: 1.5)
+        }
+      }
       .contentShape(RoundedRectangle(cornerRadius: compact ? 16 : 24))
     }
     .buttonStyle(TileButtonStyle())
@@ -1402,16 +1604,25 @@ private struct RoutePill: View {
   let source: ReplySource?
   let seconds: Double?
   let withheldFacts: Int
+  /// Why the replies came from where they did; said only when it is not the usual way.
+  let reason: RouteReason?
   let onDeviceAvailable: Bool
   /// False when the user has turned the cloud model off.
   let cloudAllowed: Bool
   let refreshing: Bool
+  /// Seconds are for demonstrations; where the replies came from is always shown, since it
+  /// says whether the conversation left the iPad.
+  let showsTiming: Bool
   let compact: Bool
 
   var body: some View {
     HStack(spacing: 6) {
       Image(systemName: symbol)
       Text(title)
+      if let why = reason?.explanation, reason != .cloudOff, !compact {
+        Text("· \(why)")
+          .foregroundStyle(.secondary)
+      }
       if withheldFacts > 0, !compact {
         Text("· \(withheldFacts) private \(withheldFacts == 1 ? "fact" : "facts") stayed here")
           .foregroundStyle(.secondary)
@@ -1434,7 +1645,7 @@ private struct RoutePill: View {
   }
 
   private var title: String {
-    let time = seconds.map { String(format: " · %.1f s", $0) } ?? ""
+    let time = showsTiming ? seconds.map { String(format: " · %.1f s", $0) } ?? "" : ""
     switch source {
     case .onDevice: return "On this device" + time
     case .cloud: return "Cloud" + time
@@ -1444,7 +1655,12 @@ private struct RoutePill: View {
     }
   }
 
+  /// The cloud was asked first and the device answered: the conversation lines did reach
+  /// the cloud, so this must not look like a private, on-device answer.
+  private var cloudWasAsked: Bool { reason == .cloudFailed }
+
   private var symbol: String {
+    if cloudWasAsked { return "icloud.slash" }
     switch source {
     case .onDevice: return "lock.shield.fill"
     case .cloud: return "cloud.fill"
@@ -1453,6 +1669,7 @@ private struct RoutePill: View {
   }
 
   private var color: Color {
+    if cloudWasAsked { return Theme.tint(for: .ask) }
     switch source {
     case .onDevice: return Theme.tint(for: .yes)
     case .cloud: return Theme.tint(for: .ask)
@@ -1471,6 +1688,8 @@ struct TypeToSpeakView: View {
   /// Replies currently on screen, offered as a starting point to edit.
   var suggestions: [String] = []
   let onSpeak: (String) -> Void
+  /// True when Write it for me asks Gemini first, so the button can say so.
+  var writesInCloud = false
   /// Called with the typed words when the user wants sentences drafted from them.
   var onExpand: ((String) -> Void)?
   @Environment(\.dismiss) private var dismiss
@@ -1505,14 +1724,17 @@ struct TypeToSpeakView: View {
             onExpand(text)
             dismiss()
           } label: {
-            Label("Write it for me", systemImage: "lightbulb.fill")
+            Label(writesInCloud ? "Write it for me · cloud" : "Write it for me",
+                  systemImage: writesInCloud ? "cloud" : "lightbulb.fill")
               .font(.title2.weight(.semibold))
               .frame(maxWidth: .infinity, minHeight: 64)
           }
           .buttonStyle(.bordered)
           .tint(Theme.tint(for: .hinted))
           .disabled(isEmpty)
-          Text("Speak says exactly what you typed. Write it for me turns a word or two, like “morning”, into four full sentences to pick from.")
+          Text(writesInCloud
+            ? "Speak says exactly what you typed. Write it for me sends a word or two, like “morning”, with the last few lines of the conversation to Google's Gemini model, which writes four full sentences to pick from. Words that touch something you keep on this device are written on the iPad instead."
+            : "Speak says exactly what you typed. Write it for me turns a word or two, like “morning”, into four full sentences to pick from.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1570,7 +1792,7 @@ struct PartnerWordsView: View {
           onSubmit(text)
           dismiss()
         } label: {
-          Label("Suggest replies", systemImage: "sparkles")
+          Label("Suggest replies", systemImage: "text.bubble")
             .font(.title3.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 60)
         }

@@ -36,4 +36,6 @@ struct RouteEvent: Identifiable {
   let factsUsed: Int
   /// Device-only facts that were relevant but left out because the request went to the cloud.
   let factsWithheld: Int
+  /// Why the request ran where it did; nil for a recalled reply, which asks no model.
+  var reason: RouteReason? = nil
 }

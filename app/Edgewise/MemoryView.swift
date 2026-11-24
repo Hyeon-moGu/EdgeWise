@@ -21,6 +21,7 @@ struct MemoryView: View {
   @Environment(\.dismiss) private var dismiss
   @AppStorage(ConversationViewModel.learnKey) private var learns = true
   @AppStorage(ReplyEngine.cloudKey) private var cloudAllowed = true
+  @AppStorage("showRouteDetails") private var showRouteDetails = false
   @State private var tab: Tab
   @State private var draft = ""
 
@@ -228,24 +229,26 @@ struct MemoryView: View {
   private var cloudFooter: String {
     if !onDeviceAvailable {
       return cloudAllowed
-        ? "This device has no on-device model, so replies are drafted by Google's Gemini model: what the other person says and the facts you allowed are sent to it."
+        ? "This device has no on-device model, so replies are drafted by Google's Gemini model: what is said on both sides and the facts you allowed are sent to it, and so is what you say when facts are picked out of it."
         : "Off: nothing is sent to a cloud model. This device has no on-device model, so no replies can be drafted; saved phrases and typing still work."
     }
     return cloudAllowed
-      ? "On: when the on-device model cannot draft a reply, the last few lines of the conversation are sent to Google's Gemini model instead. Facts kept on this device are never sent. Photos you take with Look are always described in the cloud."
+      ? "On: replies are drafted on this device first. Google's Gemini model is asked when you choose Different replies, when you type a word or two for a reply, when you take a photo with Look, and when the on-device model cannot answer. It is sent the last few lines of the conversation and the facts you allowed; facts kept on this device are never sent. Each time, the screen says where and why."
       : "Off: nothing is sent to a cloud model. If the on-device model cannot draft a reply you get quick phrases instead, and Look is unavailable."
   }
 
   private func addDraft() {
     // Facts typed by hand start as device only; the user can open them up with one tap.
-    store.add(draft, tier: .deviceOnly)
+    store.add(draft, tier: .deviceOnly, learned: false)
     draft = ""
   }
 
   // MARK: - Activity
 
   private var activityList: some View {
-    let onDevice = activity.filter { $0.source == .onDevice }.count
+    // A request that asked the cloud first counts as cloud even when the device answered:
+    // it did leave the iPad.
+    let onDevice = activity.filter { $0.source == .onDevice && $0.reason != .cloudFailed }.count
     let cloud = activity.count - onDevice
     return List {
       Section {
@@ -253,7 +256,7 @@ struct MemoryView: View {
           TierCard(title: "On this device", count: onDevice, symbol: "lock.shield.fill",
                    tint: Theme.tint(for: .yes), detail: "Requests that never left it.")
           TierCard(title: "In the cloud", count: cloud, symbol: "cloud.fill",
-                   tint: Theme.tint(for: .ask), detail: "Requests answered by Gemini.")
+                   tint: Theme.tint(for: .ask), detail: "Requests sent to Gemini.")
         }
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
@@ -266,6 +269,12 @@ struct MemoryView: View {
           .onChange(of: cloudAllowed) { _, _ in onCloudSettingChanged() }
       } footer: {
         Text(cloudFooter)
+      }
+
+      Section {
+        Toggle("Show timing on the main screen", isOn: $showRouteDetails)
+      } footer: {
+        Text("Adds how long each set of replies took, and whether it was ready before the other person finished. Where the replies came from is always shown.")
       }
 
       Section {
@@ -316,9 +325,10 @@ private struct ActivityRow: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      Image(systemName: event.source == .onDevice ? "lock.shield.fill" : "cloud.fill")
+      Image(systemName: event.reason == .cloudFailed ? "icloud.slash"
+        : event.source == .onDevice ? "lock.shield.fill" : "cloud.fill")
         .font(.title3)
-        .foregroundStyle(event.source == .onDevice
+        .foregroundStyle(event.source == .onDevice && event.reason != .cloudFailed
           ? Theme.tint(for: .yes) : Theme.tint(for: .ask))
         .frame(width: 30)
       VStack(alignment: .leading, spacing: 3) {
@@ -354,6 +364,11 @@ private struct ActivityRow: View {
     var parts = [String(format: "%.1f s", event.seconds)]
     switch event.kind {
     case .replies:
+      if event.source == .cloud || event.reason == .privateFacts
+        || event.reason == .cloudFailed,
+        let why = event.reason?.explanation {
+        parts.append(why)
+      }
       if event.factsUsed > 0 {
         parts.append("used \(event.factsUsed) remembered \(event.factsUsed == 1 ? "fact" : "facts")")
       }

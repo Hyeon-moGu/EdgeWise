@@ -10,6 +10,8 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var source: ReplySource?
   @Published private(set) var seconds: Double?
   @Published private(set) var withheldFacts = 0
+  /// Why the replies on screen came from where they did.
+  @Published private(set) var routeReason: RouteReason?
   @Published private(set) var notice: String?
   @Published private(set) var justLearned: String?
   /// What the other person is saying right now, before they have finished.
@@ -47,9 +49,9 @@ final class ConversationViewModel: ObservableObject {
   /// The replies on screen for the remark being answered. Only a set the user asks for
   /// ("More") avoids them; see `ShownReplies`.
   private var shown = ShownReplies()
-  /// Normalized partner text the request in flight was started for.
+  /// The draft key (see `draftKey`) of the partner text the request in flight was started for.
   private var inFlightFor: String?
-  /// Normalized partner text the tiles on screen were drafted for, if drafted early.
+  /// The draft key of the partner text the tiles on screen were drafted for, if drafted early.
   private var pregeneratedFor: String?
   /// A reply recalled from the user's own history for the remark being answered.
   private var recalled: Reply?
@@ -185,8 +187,8 @@ final class ConversationViewModel: ObservableObject {
     previewTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
       guard !Task.isCancelled, let self else { return }
-      guard self.inFlightFor != Self.normalized(trimmed),
-            self.pregeneratedFor != Self.normalized(trimmed) else { return }
+      guard self.inFlightFor != Self.draftKey(trimmed),
+            self.pregeneratedFor != Self.draftKey(trimmed) else { return }
       self.suggest(direction: nil, pendingPartner: trimmed)
     }
   }
@@ -209,7 +211,8 @@ final class ConversationViewModel: ObservableObject {
     // what they were drafted for. A few more words can turn the meaning round ("Are you
     // feeling" ... "worse?") or change a yes-or-no question into a choice ("tea" ... "or
     // coffee?"), so anything else is drafted again; the early tiles stay on screen meanwhile.
-    let target = Self.normalized(trimmed)
+    // The kind it is read as must be the same too (see `draftKey`).
+    let target = Self.draftKey(trimmed)
     let draftedEarly = pregeneratedFor == target
     let draftingNow = isThinking && inFlightFor == target
     if (draftedEarly && !replies.isEmpty && !isThinking) || draftingNow {
@@ -248,7 +251,9 @@ final class ConversationViewModel: ObservableObject {
         source = .cloud
         seconds = result.suggestion.seconds
         withheldFacts = 0
-        record(.photo, source: .cloud, seconds: result.suggestion.seconds, used: 0, withheld: 0)
+        routeReason = .photo
+        record(.photo, source: .cloud, seconds: result.suggestion.seconds, used: 0, withheld: 0,
+               reason: .photo)
         print("[Conversation] photo replies: cloud, \(String(format: "%.1f", result.suggestion.seconds)) s")
       } catch {
         guard ticket == generation else { return }
@@ -272,9 +277,10 @@ final class ConversationViewModel: ObservableObject {
   }
 
   /// The user asked for a fresh set: one of each kind again, or, while a hint is set, four
-  /// other sentences built on the same words.
+  /// other sentences built on the same words. Having seen the on-device draft and turned it
+  /// down, the user is asking for a second opinion, so the cloud model is asked first.
   func regenerate() {
-    suggest(direction: nil, askedForMore: true, hint: hint)
+    suggest(direction: nil, askedForMore: true, hint: hint, askedForDifferent: true)
   }
 
   /// The user typed a word or two of what they mean ("morning") instead of a whole sentence.
@@ -311,7 +317,7 @@ final class ConversationViewModel: ObservableObject {
   /// The user typed their own words: spoken as written, no model involved. Typed sentences
   /// are also what the app learns the user's way of talking from.
   func speakTyped(_ text: String) {
-    say(text)
+    say(text, typed: true)
     style.add(text)
     engine.setStyle(summary: style.summary, examples: style.examples)
   }
@@ -333,6 +339,12 @@ final class ConversationViewModel: ObservableObject {
     speaker.speak(PhraseStore.helpPhrase)
   }
 
+  /// Says the user's last sentence again, for a partner who missed it. It is not a new turn.
+  func sayAgain() {
+    guard let spoken = lastSpokenText else { return }
+    speaker.speak(spoken)
+  }
+
   /// Keeps what the user just said as a saved phrase.
   func saveLastSpoken() {
     guard let spoken = lastSpokenText else { return }
@@ -350,6 +362,7 @@ final class ConversationViewModel: ObservableObject {
     source = nil
     seconds = nil
     withheldFacts = 0
+    routeReason = nil
     notice = nil
     liveText = nil
     hint = nil
@@ -360,7 +373,10 @@ final class ConversationViewModel: ObservableObject {
 
   /// - Parameter isAnswer: false when the words are not a reply to what was said last, so
   ///   they are neither offered again for a similar remark nor mined for facts with it.
-  private func say(_ text: String, slot: Int? = nil, isAnswer: Bool = true) {
+  /// - Parameter typed: true when the user typed the words themselves rather than picking a
+  ///   tile; only then is everything they said mined for facts.
+  private func say(_ text: String, slot: Int? = nil, isAnswer: Bool = true,
+                   typed: Bool = false) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     speaker.speak(trimmed)
@@ -387,7 +403,16 @@ final class ConversationViewModel: ObservableObject {
     notice = nil
     liveText = nil
     if learnsFromConversations, let partner {
-      remember(partner: partner, spoken: trimmed)
+      // A tile was written by a model, so whatever it adds beyond yes ("Yes, I took it
+      // twice.") is not the user's statement; picking it only confirms what the other person
+      // asked. Typed replies are mined in full.
+      // A bare yes confirms nothing after a choice or an open question. Seen in the logs:
+      // "Yes, I want lunch at home." as a tile for "... the Mariners game on Sunday, or have
+      // lunch at home?"; kept as "Yes.", it would let either half be stored as a fact.
+      let kind = RemarkKind.classify(partner)
+      let confirms = kind != .choice && kind != .open && FactParser.affirms(trimmed)
+      let spoken = typed ? trimmed : (confirms ? "Yes." : "")
+      if !spoken.isEmpty { remember(partner: partner, spoken: spoken) }
     }
   }
 
@@ -430,7 +455,8 @@ final class ConversationViewModel: ObservableObject {
           self.record(.memory, source: self.engine.onDeviceAvailable ? .onDevice : .cloud,
                       seconds: Double(elapsed.components.seconds)
                         + Double(elapsed.components.attoseconds) / 1e18,
-                      used: 0, withheld: 0)
+                      used: 0, withheld: 0,
+                      reason: self.engine.onDeviceAvailable ? .usual : .noOnDeviceModel)
         }
         var added: [String] = []
         for fact in found ?? [] {
@@ -468,7 +494,8 @@ final class ConversationViewModel: ObservableObject {
   /// kept talking is not a request for something different.
   /// `hint` is a word or two the user typed; all four replies are then built on it.
   private func suggest(direction: Direction?, pendingPartner: String? = nil,
-                       askedForMore: Bool = false, hint: String? = nil) {
+                       askedForMore: Bool = false, hint: String? = nil,
+                       askedForDifferent: Bool = false) {
     generation += 1
     let ticket = generation
     suggestionTask?.cancel()
@@ -490,7 +517,7 @@ final class ConversationViewModel: ObservableObject {
     } else if let remark, let choice = choices.recall(for: remark) {
       let tile = ChoiceRecall.tile(for: choice)
       if recalled?.text != tile.text {
-        record(.recall, source: .onDevice, seconds: 0, used: 0, withheld: 0)
+        record(.recall, source: .onDevice, seconds: 0, used: 0, withheld: 0, reason: nil)
       }
       recalled = tile
     } else {
@@ -507,13 +534,14 @@ final class ConversationViewModel: ObservableObject {
     // the remembered facts to offer the model.
     let facts = memory.relevant(to: [partnerText, hint ?? ""].joined(separator: " "))
     let avoid = shown.toAvoid(askedForMore: askedForMore)
-    inFlightFor = Self.normalized(partnerText)
+    inFlightFor = Self.draftKey(partnerText)
 
     suggestionTask = Task {
       do {
         let suggestion = try await engine.suggest(
           history: history, pendingPartner: pendingPartner, kind: kind,
-          direction: direction, hint: hint, facts: facts, avoid: avoid
+          direction: direction, hint: hint, askedForDifferent: askedForDifferent,
+          facts: facts, avoid: avoid
         ) { [weak self] partial in
           // Tiles appear one by one as the model writes them.
           guard let self, ticket == self.generation else { return }
@@ -522,16 +550,21 @@ final class ConversationViewModel: ObservableObject {
         }
         guard ticket == generation else { return }
         replies = ChoiceRecall.merge(recalled: recalled, with: suggestion.replies)
-        shown.record(replies.map(\.text), askedForMore: askedForMore)
+        // Only what a model wrote is remembered as shown. A recalled reply is the user's own
+        // earlier sentence, and "shown" replies are named in the next request for different
+        // ones, which goes to the cloud first.
+        shown.record(suggestion.replies.map(\.text), askedForMore: askedForMore)
         source = suggestion.source
         seconds = suggestion.seconds
         withheldFacts = suggestion.withheldFacts
-        pregeneratedFor = pendingPartner.map(Self.normalized)
+        routeReason = suggestion.reason
+        pregeneratedFor = pendingPartner.map(Self.draftKey)
         preparedEarly = pendingPartner != nil
         record(.replies, source: suggestion.source, seconds: suggestion.seconds,
-               used: facts.count - suggestion.withheldFacts, withheld: suggestion.withheldFacts)
+               used: suggestion.factsUsed, withheld: suggestion.withheldFacts,
+               reason: suggestion.reason)
         // No conversation content in logs: only where the answer came from and how fast.
-        print("[Conversation] replies: \(suggestion.source == .onDevice ? "on-device" : "cloud"), \(String(format: "%.1f", suggestion.seconds)) s, early: \(pendingPartner != nil), private facts withheld: \(suggestion.withheldFacts)")
+        print("[Conversation] replies: \(suggestion.source == .onDevice ? "on-device" : "cloud"), \(String(format: "%.1f", suggestion.seconds)) s, early: \(pendingPartner != nil), private facts withheld: \(suggestion.withheldFacts), reason: \(suggestion.reason.rawValue)")
       } catch {
         guard ticket == generation else { return }
         print("[Conversation] suggestion failed: \(error)")
@@ -539,6 +572,7 @@ final class ConversationViewModel: ObservableObject {
         source = nil
         seconds = nil
         withheldFacts = 0
+        routeReason = nil
         pregeneratedFor = nil
         preparedEarly = false
         self.hint = nil
@@ -554,9 +588,10 @@ final class ConversationViewModel: ObservableObject {
   }
 
   private func record(_ kind: RouteEvent.Kind, source: ReplySource, seconds: Double,
-                      used: Int, withheld: Int) {
+                      used: Int, withheld: Int, reason: RouteReason?) {
     activity.insert(RouteEvent(kind: kind, source: source, seconds: seconds,
-                               factsUsed: max(used, 0), factsWithheld: withheld), at: 0)
+                               factsUsed: max(used, 0), factsWithheld: withheld,
+                               reason: reason), at: 0)
     if activity.count > 60 { activity.removeLast(activity.count - 60) }
   }
 
@@ -663,7 +698,7 @@ final class ConversationViewModel: ObservableObject {
     func loadSnapshot(_ name: String) {
       let question = "Emily called. Do you want to go to the Mariners game on Sunday, or have lunch at home?"
       let drafted = [
-        Reply(text: "Let's go to the game!", role: .first, slot: 0),
+        Reply(text: "Let's go to the game.", role: .first, slot: 0),
         Reply(text: "I'd rather have lunch at home.", role: .second, slot: 1),
         Reply(text: "What time does it start?", role: .ask, slot: 2),
         Reply(text: "Can we do both?", role: .neither, slot: 3),
@@ -678,7 +713,7 @@ final class ConversationViewModel: ObservableObject {
       case "private":
         turns = [Turn(speaker: .partner, text: "How are you feeling this afternoon? Did you take your medicine?")]
         replies = [
-          Reply(text: "Yes, I took it after lunch.", role: .yes, slot: 0),
+          Reply(text: "Yes, I took it.", role: .yes, slot: 0),
           Reply(text: "Not yet. Can you bring it?", role: .no, slot: 1),
           Reply(text: "Is it time for the next one?", role: .ask, slot: 2),
           Reply(text: "I'm not sure. Let me think.", role: .unsure, slot: 3),
@@ -695,7 +730,7 @@ final class ConversationViewModel: ObservableObject {
         preparedEarly = true
       case "spoken":
         turns = [Turn(speaker: .partner, text: question),
-                 Turn(speaker: .user, text: "Let's go to the game!")]
+                 Turn(speaker: .user, text: "Let's go to the game.")]
         replies = []
         source = .onDevice
         seconds = 1.2
@@ -748,14 +783,14 @@ final class ConversationViewModel: ObservableObject {
         // A yes-or-no question being answered with a nod: the YES reply is counting down.
         turns = [Turn(speaker: .partner, text: "Did you take your medicine?")]
         replies = [
-          Reply(text: "Yes, I took it after lunch.", role: .yes, slot: 0),
+          Reply(text: "Yes, I took it.", role: .yes, slot: 0),
           Reply(text: "Not yet. Can you bring it?", role: .no, slot: 1),
           Reply(text: "Is it time for the next one?", role: .ask, slot: 2),
           Reply(text: "I'm not sure.", role: .unsure, slot: 3),
         ]
         source = .onDevice
         seconds = 1.0
-        access.showPendingForSnapshot("tile-0|Yes, I took it after lunch.")
+        access.showPendingForSnapshot("tile-0|Yes, I took it.")
       case "ladder":
         // Not a yes-or-no question: one reply at a time asks "Say this?", the second one now.
         turns = [Turn(speaker: .partner, text: question)]
@@ -822,7 +857,7 @@ final class ConversationViewModel: ObservableObject {
         ("Do you want to come to dinner with us on Friday?", [], .no, nil),
       ]
       ReplyEngine.logsRawOutput = true
-      ReplyEngine.hintsGoToCloud = ProcessInfo.processInfo.arguments.contains("-hintcloud")
+      ReplyEngine.hintsStayOnDevice = ProcessInfo.processInfo.arguments.contains("-hintdevice")
       let begin = ContinuousClock.now
       await engine.prepare()
       print("[SelfTest] session prepared in \(Self.seconds(since: begin)) s")
@@ -841,7 +876,7 @@ final class ConversationViewModel: ObservableObject {
           ) { _ in
             if firstTile == nil { firstTile = Self.seconds(since: start) }
           }
-          print("[SelfTest]   \(result.source == .onDevice ? "on-device" : "cloud"): first tile \(firstTile ?? "-") s, all \(String(format: "%.1f", result.seconds)) s, withheld \(result.withheldFacts)")
+          print("[SelfTest]   \(result.source == .onDevice ? "on-device" : "cloud"): first tile \(firstTile ?? "-") s, all \(String(format: "%.1f", result.seconds)) s, withheld \(result.withheldFacts), reason \(result.reason.rawValue)")
           for reply in result.replies {
             print("[SelfTest]   \((reply.slot ?? -1) + 1) \(reply.role?.title ?? "-"): \(reply.text)")
           }
@@ -867,7 +902,7 @@ final class ConversationViewModel: ObservableObject {
             history: history, pendingPartner: nil, kind: RemarkKind.classify(line),
             direction: nil, hint: hint, facts: family, avoid: []
           ) { _ in }
-          print("[SelfTest]   \(result.source == .onDevice ? "on-device" : "cloud"): all \(String(format: "%.1f", result.seconds)) s, \(result.replies.count) built on the hint")
+          print("[SelfTest]   \(result.source == .onDevice ? "on-device" : "cloud"): all \(String(format: "%.1f", result.seconds)) s, \(result.replies.count) built on the hint, reason \(result.reason.rawValue)")
           for reply in result.replies {
             print("[SelfTest]   \((reply.slot ?? -1) + 1) \(reply.role?.title ?? "-"): \(reply.text)")
           }
@@ -882,6 +917,96 @@ final class ConversationViewModel: ObservableObject {
         spoken: "Yes, I go every July with my brother Tom."
       )
       print("[SelfTest] memory: \(Self.seconds(since: factStart)) s -> \((found ?? []).map { ($0.sensitive ? "[private] " : "") + $0.text })")
+
+      // Remarks whose kind takes more than their first word to read: a leading word, a
+      // question handed back, a suggestion, a request. They run after everything above, with
+      // a history of their own, so the earlier lines stay comparable with older logs.
+      let kindLines = [
+        "So what do you want for dinner?",
+        "I'm fine. How about you?",
+        "Why don't we go outside for a bit?",
+        "Do you mind if I open the window?",
+        "Can you tell me what you ate today?",
+        "Tell me about your day.",
+        "Want some water",
+        "Sam, how are you feeling?",
+      ]
+      var kindHistory: [Turn] = []
+      for line in kindLines {
+        kindHistory.append(Turn(speaker: .partner, text: line))
+        let kind = RemarkKind.classify(line)
+        print("[SelfTest] THEM: \(line) [\(kind.rawValue)]")
+        let start = ContinuousClock.now
+        var firstTile: String?
+        do {
+          let result = try await engine.suggest(
+            history: kindHistory, pendingPartner: nil, kind: kind, direction: nil,
+            facts: [], avoid: []
+          ) { _ in
+            if firstTile == nil { firstTile = Self.seconds(since: start) }
+          }
+          let route = result.source == .onDevice ? "on-device" : "cloud"
+          let all = String(format: "%.1f", result.seconds)
+          print("[SelfTest]   \(route): first tile \(firstTile ?? "-") s, all \(all) s, "
+            + "withheld \(result.withheldFacts)")
+          for reply in result.replies {
+            let label = "\((reply.slot ?? -1) + 1) \(reply.role?.title ?? "-")"
+            print("[SelfTest]   \(label): \(reply.text)")
+          }
+        } catch {
+          print("[SelfTest]   FAILED: \(error)")
+        }
+      }
+
+      // Different replies: the user turned down the on-device draft, so the cloud is asked
+      // first. A device-only fact is relevant here: it must stay out of the cloud request and
+      // be counted, and the tiles already shown (drafted with it) must not be sent either.
+      let differentLine = "How are you feeling this afternoon? Did you take your medicine?"
+      let differentHistory = [Turn(speaker: .partner, text: differentLine)]
+      let differentKind = RemarkKind.classify(differentLine)
+      print("[SelfTest] THEM: \(differentLine) [different replies]")
+      do {
+        let first = try await engine.suggest(
+          history: differentHistory, pendingPartner: nil, kind: differentKind, direction: nil,
+          facts: health, avoid: []
+        ) { _ in }
+        print("[SelfTest]   first draft: \(ReplyEngine.name(first.source)), reason "
+          + "\(first.reason.rawValue): \(first.replies.map(\.text).joined(separator: " | "))")
+        let start = ContinuousClock.now
+        var firstTile: String?
+        let different = try await engine.suggest(
+          history: differentHistory, pendingPartner: nil, kind: differentKind, direction: nil,
+          askedForDifferent: true, facts: health, avoid: first.replies.map(\.text)
+        ) { _ in
+          if firstTile == nil { firstTile = Self.seconds(since: start) }
+        }
+        print("[SelfTest]   \(ReplyEngine.name(different.source)): first tile \(firstTile ?? "-") s, "
+          + "all \(String(format: "%.1f", different.seconds)) s, withheld "
+          + "\(different.withheldFacts), reason \(different.reason.rawValue)")
+        for reply in different.replies {
+          print("[SelfTest]   \((reply.slot ?? -1) + 1) \(reply.role?.title ?? "-"): \(reply.text)")
+        }
+      } catch {
+        print("[SelfTest]   FAILED: \(error)")
+      }
+
+      // What is learned from an answer: a "No" said in words, a "Yes." to news about someone
+      // else, how the user feels today, and plain yes to a question about them.
+      let probes = [
+        ("Do you like fish?", "I don't like fish anymore."),
+        ("My sister Ann is a nurse, did you know?", "Yes."),
+        ("How are you feeling?", "I'm tired today."),
+        ("Is Emily your daughter?", "Yes."),
+        ("Did you sleep well last night?", "Yes, I slept well."),
+        ("What did you do before you retired?", "I taught high school history for thirty years."),
+      ]
+      for (partner, spoken) in probes {
+        print("[SelfTest] memory probe: \(partner) / \(spoken)")
+        let probeStart = ContinuousClock.now
+        let learned = try? await engine.extractFacts(partner: partner, spoken: spoken)
+        let facts = (learned ?? []).map { ($0.sensitive ? "[private] " : "") + $0.text }
+        print("[SelfTest] memory: \(Self.seconds(since: probeStart)) s -> \(facts)")
+      }
       print("[SelfTest] DONE")
     }
 
@@ -895,6 +1020,14 @@ final class ConversationViewModel: ObservableObject {
   private static func normalized(_ text: String) -> String {
     text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
       .split(separator: " ").joined(separator: " ")
+  }
+
+  /// What a draft is remembered under. Tiles drafted while the other person was talking are
+  /// kept only if the final wording and the kind it is read as are both unchanged: "You took
+  /// your medicine" is a statement until the question mark arrives, and "You took your
+  /// medicine?" has the same letters.
+  private static func draftKey(_ text: String) -> String {
+    normalized(text) + "|" + RemarkKind.classify(text).rawValue
   }
 
 }

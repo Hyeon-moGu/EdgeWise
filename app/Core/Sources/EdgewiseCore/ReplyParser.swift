@@ -6,13 +6,19 @@ public enum ReplyParser {
   /// to. While the answer is still streaming the last line may be half written, so it is
   /// left out unless `complete` is true.
   ///
+  /// Each line also goes through `ReplyCheck` for its slot. A line that is dropped leaves its
+  /// slot free, so `filling(_:roles:)` can put the stand-in there once the answer is complete.
+  ///
   /// - Parameters:
   ///   - roles: the role of each slot, in order.
   ///   - remark: what the other person said; a reply that just repeats it is dropped.
   ///   - shown: replies already offered for this remark; when the user asks for more, the
   ///     same wording must not come back.
+  ///   - context: the exchange before the remark and the facts sent with the request, from
+  ///     `ReplyCheck.context(history:pendingPartner:facts:)`; nil turns the medical check off.
   public static func parse(_ text: String, roles: [SlotRole], echoOf remark: String? = nil,
-                           excluding shown: [String] = [], complete: Bool) -> [Reply] {
+                           excluding shown: [String] = [], context: [String]? = nil,
+                           complete: Bool) -> [Reply] {
     var lines = text.components(separatedBy: .newlines)
     if !complete, !text.hasSuffix("\n"), !lines.isEmpty { lines.removeLast() }
     let remarkSentences = remark.map(sentences) ?? []
@@ -27,19 +33,45 @@ public enum ReplyParser {
         continue
       }
       let slot = digit - 1
-      let body = String(trimmed.dropFirst().drop { ".):- ".contains($0) })
+      let role = slot < roles.count ? roles[slot] : nil
+      var body = String(trimmed.dropFirst().drop { ".):- ".contains($0) })
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
-      // The small model sometimes hands the other person's own question back as a reply.
-      let key = normalized(body)
-      let echoes = isEcho(key, of: remarkSentences)
-      guard !body.isEmpty, !echoes, !shownKeys.contains(key), !looksLikeRefusal(body),
-            seenSlots.insert(slot).inserted,
-            seenTexts.insert(body.lowercased()).inserted else { continue }
-      replies.append(Reply(text: body, role: slot < roles.count ? roles[slot] : nil,
-                           slot: slot))
+      // The small model sometimes hands the other person's own question back as a reply. In
+      // the ASK slot, an open question about the user is asked back instead ("What about
+      // you?" for "How was your day?").
+      if isEcho(normalized(body), of: remarkSentences) {
+        guard role == .ask, let remark, ReplyCheck.handsBack(remark) else { continue }
+        body = ReplyCheck.sameQuestionBack
+      }
+      guard let checked = ReplyCheck.checked(body, role: role, answering: remark,
+                                             context: context) else { continue }
+      guard !checked.isEmpty, !wasShown(checked, role: role, in: shownKeys),
+            !looksLikeRefusal(checked) else { continue }
+      // "No, I will not come." after "No, I cannot come." wastes a slot. Only once two
+      // replies are kept, so this never turns a usable draft into a failed one.
+      if replies.count >= 2, replies.contains(where: {
+        $0.role == role && ReplyCheck.isNearDuplicate($0.text, checked)
+      }) { continue }
+      guard seenSlots.insert(slot).inserted,
+            seenTexts.insert(checked.lowercased()).inserted else { continue }
+      replies.append(Reply(text: calm(checked), role: role, slot: slot))
     }
     return replies
+  }
+
+  /// True when this wording was already offered. A reply built on a hint also counts when
+  /// only what follows a comma was offered: `HintExpansion` shows "Morning, I need rest in the
+  /// morning." as "I need rest in the morning.", so when the user asks for more and the model
+  /// writes the same line again, the same tile must not come back.
+  private static func wasShown(_ text: String, role: SlotRole?, in shownKeys: Set<String>)
+    -> Bool {
+    if shownKeys.contains(normalized(text)) { return true }
+    guard role == .hinted, !shownKeys.isEmpty else { return false }
+    let pieces = text.components(separatedBy: ",")
+    return pieces.indices.dropFirst().contains { index in
+      shownKeys.contains(normalized(pieces[index...].joined(separator: ",")))
+    }
   }
 
   /// True when the reply is one of the other person's sentences handed back, whole or nearly
@@ -60,9 +92,9 @@ public enum ReplyParser {
       .filter { !$0.isEmpty }
   }
 
-  /// A plain stand-in for a slot the model left unusable (an echo, a refusal, a repeat), so
-  /// the user still has four things to say. Only roles with an obvious neutral wording have
-  /// one; nothing is invented for the others.
+  /// A plain stand-in for a slot the model left unusable (an echo, a refusal, a repeat, a
+  /// line dropped by `ReplyCheck`), so the user still has four things to say. Only roles
+  /// with an obvious neutral wording have one; nothing is invented for the others.
   public static func standIn(for role: SlotRole) -> String? {
     switch role {
     case .yes: "Yes."
@@ -105,6 +137,18 @@ public enum ReplyParser {
     "cannot help with that", "can't help with that", "anything else i can help",
     "as an ai", "offensive language", "includes profanity",
   ]
+
+  /// Ends a reply with a full stop instead of an exclamation mark. The tiles are the user's
+  /// own voice, and drafted lines such as "Let's go to the game!" read as chirpy rather than
+  /// as an adult talking; an exclamation inside the sentence is left alone.
+  public static func calm(_ text: String) -> String {
+    var result = text
+    while result.hasSuffix("!") { result.removeLast() }
+    guard result.count < text.count else { return text }
+    let trimmed = result.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty else { return text }
+    return trimmed.hasSuffix("?") || trimmed.hasSuffix(".") ? trimmed : trimmed + "."
+  }
 
   /// Lowercased letters, digits and single spaces only, for comparing wording.
   public static func normalized(_ text: String) -> String {

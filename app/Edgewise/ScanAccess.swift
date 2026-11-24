@@ -58,7 +58,7 @@ final class ScanAccess: ObservableObject {
     var explanation: String {
       switch self {
       case .nodShake:
-        "A nod means yes and a shake means no. If you were asked a yes-or-no question, a nod says the YES reply and a shake says the NO reply. Otherwise one reply at a time asks “Say this?”: nod to say it, or shake for the next one. Nothing moves until you do. After the replies comes None of these, which opens other replies, a way to ask for a yes-or-no question, your phrases and Help."
+        "A nod means yes and a shake means no. If you were asked a yes-or-no question, a nod says the YES reply and a shake says the NO reply. Otherwise one reply at a time asks “Say this?”: nod to say it, or shake for the next one. Nothing moves until you do. After the replies comes None of these, which opens other replies, a way to ask for a yes-or-no question, your phrases and Help. To say something new of your own, someone needs to open Type for you."
       case .blinks:
         "Close both eyes until the top of the screen says “Now open your eyes”, then open them: once means yes, twice means no. If you were asked a yes-or-no question, that says the YES or NO reply. Otherwise replies are offered one at a time: one blink says it, two show the next."
       case .tapScan:

@@ -98,14 +98,14 @@ struct OnboardingView: View {
           .frame(width: compact ? 72 : 96, height: compact ? 72 : 96)
         VStack(alignment: .leading, spacing: 4) {
           Text("Edgewise")
-            .font(.system(size: compact ? 34 : 46, weight: .heavy))
+            .scaledFont(compact ? 34 : 46, weight: .heavy)
           Text("Get a word in.")
-            .font(.system(size: compact ? 20 : 26, weight: .semibold))
+            .scaledFont(compact ? 20 : 26, weight: .semibold)
             .foregroundStyle(.secondary)
         }
       }
       Text("For people who cannot speak, a conversation moves on before a reply can be typed. Edgewise keeps up with it for you.")
-        .font(.system(size: compact ? 18 : 22))
+        .scaledFont(compact ? 18 : 22)
         .fixedSize(horizontal: false, vertical: true)
       VStack(alignment: .leading, spacing: 16) {
         StepRow(symbol: "ear.fill", tint: Theme.tint(for: .ask),
@@ -215,10 +215,10 @@ struct OnboardingView: View {
   private func saveProfile() {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmedName.isEmpty {
-      model.memory.add("Name is \(trimmedName).", tier: .deviceOnly)
+      model.memory.add("Name is \(trimmedName).", tier: .deviceOnly, learned: false)
     }
     for line in facts.components(separatedBy: .newlines) {
-      model.memory.add(line, tier: .deviceOnly)
+      model.memory.add(line, tier: .deviceOnly, learned: false)
     }
     name = ""
     facts = ""
@@ -293,10 +293,10 @@ private struct PageTitle: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
-        .font(.system(size: compact ? 28 : 38, weight: .heavy))
+        .scaledFont(compact ? 28 : 38, weight: .heavy)
         .fixedSize(horizontal: false, vertical: true)
       Text(subtitle)
-        .font(.system(size: compact ? 17 : 20))
+        .scaledFont(compact ? 17 : 20)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }

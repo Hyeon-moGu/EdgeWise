@@ -6,7 +6,14 @@ import Foundation
 final class MemoryStore: ObservableObject {
   @Published private(set) var facts: [MemoryFact] = []
 
+  /// The facts the app learned by itself from conversations; every other fact was typed by
+  /// the user in Memory or onboarding. Kept in its own file so memory.json keeps its format,
+  /// and a missing file means every fact counts as typed. Only learned facts give way to
+  /// newer ones or are dropped when the store is full (see `MemoryHygiene`).
+  private var learned: Set<UUID> = []
+
   private let fileURL: URL
+  private let learnedURL: URL
   private static let maximumFacts = 200
 
   init() {
@@ -14,28 +21,33 @@ final class MemoryStore: ObservableObject {
                                              in: .userDomainMask)[0]
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     fileURL = directory.appendingPathComponent("memory.json")
+    learnedURL = directory.appendingPathComponent("memory-learned.json")
     if let data = try? Data(contentsOf: fileURL),
        let saved = try? JSONDecoder().decode([MemoryFact].self, from: data) {
       facts = saved
+    }
+    if let data = try? Data(contentsOf: learnedURL),
+       let saved = try? JSONDecoder().decode([UUID].self, from: data) {
+      learned = Set(saved)
     }
   }
 
   // MARK: - Editing
 
-  /// Adds a fact unless an equivalent one is already stored. Returns the stored fact if added.
+  /// Adds a fact unless a stored one already says it, or it would displace something the
+  /// user typed. Returns the stored fact if added. The rules are in `MemoryHygiene`.
+  ///
+  /// - Parameter isLearned: false for a fact the user typed; such a fact is never removed to
+  ///   make room for a learned one.
   @discardableResult
-  func add(_ text: String, tier: PrivacyTier) -> MemoryFact? {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard (4 ... 140).contains(trimmed.count) else { return nil }
-    let key = Self.normalized(trimmed)
-    guard !facts.contains(where: { Self.normalized($0.text) == key }) else { return nil }
-    let fact = MemoryFact(text: trimmed, tier: tier)
-    facts.append(fact)
-    if facts.count > Self.maximumFacts {
-      facts.removeFirst(facts.count - Self.maximumFacts)
-    }
+  func add(_ text: String, tier: PrivacyTier, learned isLearned: Bool = true) -> MemoryFact? {
+    let outcome = MemoryHygiene.adding(text, tier: tier, learned: isLearned, to: facts,
+                                       learnedIDs: learned, limit: Self.maximumFacts)
+    guard let stored = outcome.stored else { return nil }
+    facts = outcome.facts
+    if isLearned { learned.insert(stored.id) }
     save()
-    return fact
+    return stored
   }
 
   func remove(_ fact: MemoryFact) {
@@ -64,7 +76,7 @@ final class MemoryStore: ObservableObject {
       ("Takes riluzole twice a day.", .deviceOnly),
       ("Gets tired in the late afternoon.", .deviceOnly),
     ]
-    for (text, tier) in sample { add(text, tier: tier) }
+    for (text, tier) in sample { add(text, tier: tier, learned: false) }
   }
 
   // MARK: - Retrieval
@@ -75,12 +87,11 @@ final class MemoryStore: ObservableObject {
     FactRanker.relevant(to: remark, in: facts)
   }
 
-  private static func normalized(_ text: String) -> String {
-    text.lowercased().filter { $0.isLetter || $0.isNumber }
-  }
-
   private func save() {
-    guard let data = try? JSONEncoder().encode(facts) else { return }
+    learned.formIntersection(facts.map(\.id))
+    guard let data = try? JSONEncoder().encode(facts),
+          let learnedData = try? JSONEncoder().encode(Array(learned)) else { return }
     try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+    try? learnedData.write(to: learnedURL, options: [.atomic, .completeFileProtection])
   }
 }

@@ -65,21 +65,76 @@ public enum HintExpansion {
   /// or ignored the hint; that cannot be told apart here, so all are shown rather than none.
   /// While the answer is still streaming only the ones known to fit are shown, so a tile
   /// never appears and then disappears.
+  ///
+  /// The hint glued in front of a reply is removed first. Measured on iPadOS 27: most hint
+  /// replies put the hint first, as a label rather than as part of the sentence ("Soup Emily,
+  /// I like chicken soup.", "Morning, I need rest in the morning."); they are shown as "I
+  /// like chicken soup." and "I need rest in the morning." "Morning, I can come tomorrow." is
+  /// left alone: without its first word it no longer carries the hint. The repair depends on
+  /// the reply alone, so a tile reads the same while streaming and once complete. A reply
+  /// that reads like an earlier one after the repair is left out, so no two tiles are the same.
   public static func built(on hint: String, from replies: [Reply], complete: Bool) -> [Reply] {
     let hintKey = ReplyParser.normalized(hint)
+    var seen = Set<String>()
     let sentences = replies.filter { ReplyParser.normalized($0.text) != hintKey }
+      .map { reply in
+        let text = unglued(reply.text, hint: hint)
+        return text == reply.text ? reply : Reply(text: text, role: reply.role, slot: reply.slot)
+      }
+      .filter { seen.insert($0.text.lowercased()).inserted }
     let fitting = sentences.filter { uses($0.text, hint: hint) }
     if !fitting.isEmpty || !complete { return fitting }
     return sentences
   }
 
+  /// The reply without the hint the model glued in front of it, or the reply unchanged.
+  ///
+  /// Only the hint itself, followed by a comma, is removed ("Morning, no, I stay home this
+  /// morning." -> "No, I stay home this morning."), and only when the rest is a sentence of
+  /// at least three words that still carries the hint. Nothing else in the reply changes.
+  ///
+  /// "Carries the hint" is stricter here than in `uses`: the rest must have one of the
+  /// hint's own words, whole. A hint with no word that can be checked ("no", "ok") stays
+  /// where it is: "No, thank you very much." for the hint "no" must not become "Thank you
+  /// very much." And "Rest, I need the restroom now." keeps its first word, the only place
+  /// where it says "rest".
+  public static func unglued(_ reply: String, hint: String) -> String {
+    let hintKey = ReplyParser.normalized(hint)
+    guard !hintKey.isEmpty else { return reply }
+    let pieces = reply.components(separatedBy: ",")
+    for count in 1 ..< pieces.count {
+      let front = pieces[..<count].joined(separator: " ")
+      guard ReplyParser.normalized(front) == hintKey else { continue }
+      let rest = pieces[count...].joined(separator: ",").trimmingCharacters(in: .whitespaces)
+      guard rest.split(whereSeparator: \.isWhitespace).count >= 3, names(rest, wordOf: hint) else {
+        return reply
+      }
+      return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+    return reply
+  }
+
   // MARK: - Words
 
   private static func stems(_ text: String) -> Set<String> {
-    Set(text.lowercased()
+    Set(words(text).map { $0.count > 4 ? String($0.prefix(4)) : $0 })
+  }
+
+  /// True when the text has one of the hint's meaningful words as a whole word, give or take
+  /// a final "s" ("mornings" for "morning"). False for a hint with no such word.
+  private static func names(_ text: String, wordOf hint: String) -> Bool {
+    let present = Set(words(text))
+    return words(hint).contains { word in
+      present.contains(word) || present.contains(word + "s")
+        || (word.hasSuffix("s") && present.contains(String(word.dropLast())))
+    }
+  }
+
+  /// Lowercased words of three letters or more that are not fillers.
+  private static func words(_ text: String) -> [String] {
+    text.lowercased()
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
       .filter { $0.count >= 3 && !fillers.contains($0) }
-      .map { $0.count > 4 ? String($0.prefix(4)) : $0 })
   }
 
   /// Words that turn up in any sentence and so say nothing about whether the hint was used.

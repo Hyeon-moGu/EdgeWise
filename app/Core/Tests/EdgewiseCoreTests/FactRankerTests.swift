@@ -63,4 +63,60 @@ final class FactRankerTests: XCTestCase {
   func testEmptyRemarkBringsNothing() {
     XCTAssertEqual(picked("   "), [])
   }
+
+  // MARK: - Words that must not connect a remark to a fact
+
+  func testWordsAboutTimeAndFramingBringNothing() {
+    // Measured before: the diagnosis came with a greeting, the Mariners with "love" and the
+    // tiredness fact with "late".
+    XCTAssertEqual(picked("Happy new year!"), [])
+    XCTAssertEqual(picked("I love you."), [])
+    XCTAssertEqual(picked("Sorry I'm late."), [])
+    XCTAssertEqual(picked("It was two years ago."), [])
+  }
+
+  func testFeelLikeIsNotHealthTalk() {
+    // Measured before: both sent the riluzole and tiredness facts.
+    XCTAssertEqual(picked("Do you feel like going out?"), [])
+    XCTAssertEqual(picked("I feel like pizza tonight."), [])
+  }
+
+  func testFeelAboutTheGameBringsOnlyTheMarinersFact() {
+    // Measured before: the riluzole and tiredness facts came along with the Mariners fact.
+    XCTAssertEqual(picked("How do you feel about the game?"), [mariners.text])
+  }
+
+  // MARK: - Words that must still connect
+
+  func testWatchAndGameStillBringTheMarinersFact() {
+    XCTAssertEqual(picked("What would you like to watch tonight?"), [mariners.text])
+    XCTAssertEqual(picked("Do you want to play a game?"), [mariners.text])
+    let facts = picked(
+      "Emily called. Do you want to go to the Mariners game on Sunday, or have lunch at home?")
+    XCTAssertTrue(facts.contains(mariners.text))
+    XCTAssertTrue(facts.contains(emily.text))
+  }
+
+  func testSchoolStillBringsTheTeacherFact() {
+    XCTAssertEqual(picked("How was school today?"), [teacher.text])
+  }
+
+  func testFeelingStillBringsOnlyHealthFacts() {
+    for remark in ["How are you feeling?", "How do you feel today?",
+                   "How do you feel? Like, honestly?"] {
+      let facts = FactRanker.relevant(to: remark, in: profile)
+      XCTAssertFalse(facts.isEmpty, remark)
+      XCTAssertLessThanOrEqual(facts.count, 2, remark)
+      XCTAssertTrue(facts.allSatisfy { $0.tier == .deviceOnly }, remark)
+    }
+  }
+
+  func testAgeAndBackStillBringTheirFacts() {
+    let age = MemoryFact(text: "Is 72 years old.", tier: .shareable)
+    let back = MemoryFact(text: "Has pain in the lower back.", tier: .deviceOnly)
+    XCTAssertEqual(FactRanker.relevant(to: "How old are you?", in: profile + [age]).map(\.text),
+                   [age.text])
+    XCTAssertTrue(FactRanker.relevant(to: "How's your back today?", in: profile + [back])
+      .contains(back))
+  }
 }

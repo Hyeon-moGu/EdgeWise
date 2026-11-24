@@ -64,6 +64,14 @@ public enum FactRanker {
     word.count > 4 ? String(word.prefix(4)) : word
   }
 
+  /// Words that say nothing about what a remark is about, so sharing one connects nothing.
+  /// Besides the small words of any sentence, this holds the verbs a fact is framed with
+  /// ("Loves the Seattle Mariners", "Prefers tea over coffee") and words about time and degree
+  /// ("two years ago", "the late afternoon"). Measured with the sample profile before those
+  /// were added: "Happy new year!" sent "Was diagnosed with ALS two years ago.", "I love you."
+  /// sent "Loves the Seattle Mariners and watches every game." and "Sorry I'm late." sent
+  /// "Gets tired in the late afternoon.". Words such as watch, game, school and afternoon
+  /// still connect: "What would you like to watch tonight?" brings the Mariners fact.
   private static let stopWords: Set<String> = [
     "the", "and", "you", "for", "are", "was", "not", "but", "can", "did", "how", "day",
     "get", "got", "has", "had", "her", "his", "him", "its", "let", "may", "our", "out",
@@ -73,6 +81,14 @@ public enum FactRanker {
     "been", "were", "does", "going", "today", "really", "think", "could", "should", "after",
     "before", "again", "over", "into", "some", "every", "name", "named", "take", "takes",
     "gets", "home", "time", "times", "still", "then", "than", "also", "much", "very",
+    // How a fact is framed.
+    "love", "loves", "loved", "enjoy", "enjoys", "prefer", "prefers", "hate", "hates",
+    // Time and degree. Not "old" or "back": "How old are you?" needs the age fact and
+    // "How's your back?" the back pain, or the model makes one up.
+    "year", "years", "ago", "late", "early", "new", "high", "low", "good", "great",
+    "well", "more", "most", "many", "long", "last", "next", "always", "never", "often",
+    "usually", "here", "come", "comes", "came", "make", "makes", "made", "need",
+    "needs", "thing", "things", "something", "anything", "lot", "lots", "little", "big",
   ]
 
   // MARK: - Topics
@@ -84,7 +100,7 @@ public enum FactRanker {
   /// Everyday topics a remark or a fact touches, from a small word list.
   static func topics(_ text: String) -> Set<Topic> {
     var found = Set<Topic>()
-    for word in words(text) {
+    for word in words(withoutFeelPhrases(text)) {
       for (topic, prefixes) in topicWords where prefixes.contains(where: { matches(word, $0) }) {
         found.insert(topic)
       }
@@ -96,6 +112,17 @@ public enum FactRanker {
       found.insert(.health)
     }
     return found
+  }
+
+  /// Drops the word "feel" where the next word is "like" or "about": there it means want or
+  /// think, not health. Measured with the sample profile before this rule: "Do you feel like
+  /// going out?" sent "Takes riluzole twice a day." and "Gets tired in the late afternoon.",
+  /// and "How do you feel about the game?" sent both next to the Mariners fact. Only "feel"
+  /// directly followed by the word counts, so "How are you feeling?", "How do you feel today?"
+  /// and "How do you feel? Like, honestly?" are still about health.
+  private static func withoutFeelPhrases(_ text: String) -> String {
+    text.replacingOccurrences(of: #"\bfeel\s+(?=(like|about)\b)"#, with: "",
+                              options: [.regularExpression, .caseInsensitive])
   }
 
   /// Short entries must match the whole word ("ill" must not match "will"); longer ones match
