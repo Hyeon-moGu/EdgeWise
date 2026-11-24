@@ -41,15 +41,20 @@ public struct GestureSelection: Sendable {
     public var immediate: Set<String>
     /// The four reply tiles by position (0 top-left to 3 bottom-right), for pointing.
     public var tiles: [String?]
+    /// An item a no chooses at once instead of offering the next one: passing on a single
+    /// offer (the question back, offered after a yes-or-no question was answered). It is
+    /// never offered itself.
+    public var skip: String?
 
     public init(ids: [String] = [], replyCount: Int = 0, yes: String? = nil, no: String? = nil,
-                immediate: Set<String> = [], tiles: [String?] = []) {
+                immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil) {
       self.ids = ids
       self.replyCount = replyCount
       self.yes = yes
       self.no = no
       self.immediate = immediate
       self.tiles = tiles
+      self.skip = skip
     }
   }
 
@@ -213,6 +218,11 @@ public struct GestureSelection: Sendable {
           pending = nil
           ignoreUntil = time + settleTime
           events.append(.select(chosen))
+        } else if signal == .no, let skip = targets.skip, targets.ids.contains(skip) {
+          // "Not this one" when there is only this one: pass on it.
+          offered = nil
+          ignoreUntil = time + settleTime
+          events.append(.select(skip))
         } else if signal == .no, let next = next(after: offered) {
           // "Not this one": offer the next.
           offered = next
@@ -231,7 +241,7 @@ public struct GestureSelection: Sendable {
     let others = targets.ids.dropFirst(replies.count)
     let neither = rejectedYes && rejectedNo
     let kept = replies.filter { $0 != targets.no && !(neither && $0 == targets.yes) }
-    return kept + others.filter { $0 != targets.no }
+    return kept + others.filter { $0 != targets.no && $0 != targets.skip }
   }
 
   private func next(after id: String?) -> String? {

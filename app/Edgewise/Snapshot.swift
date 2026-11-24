@@ -20,6 +20,16 @@
       return arguments[index + 1] == "light" ? .light : .dark
     }
 
+    /// Saves the live screen as snapshot-live.png whenever the Mac posts a Darwin
+    /// notification, so a live test can be looked at from the Mac without touching the iPad:
+    /// `xcrun devicectl device notification post --device … --name com.edgewise.hm.capture`.
+    static func listenForCaptureRequests() {
+      CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, _, _, _ in Task { @MainActor in Snapshot.capture(named: "live") } },
+        "com.edgewise.hm.capture" as CFString, nil, .deliverImmediately)
+    }
+
     @MainActor
     static func capture(named name: String) {
       guard let window = UIApplication.shared.connectedScenes

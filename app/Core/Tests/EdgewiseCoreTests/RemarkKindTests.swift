@@ -25,6 +25,31 @@ final class RemarkKindTests: XCTestCase {
     XCTAssertTrue(focus.hasSuffix("word40"))
   }
 
+  func testAChoiceAskedInTwoBreathsIsOneQuestion() {
+    // Heard on the iPad as two sentences when the speaker paused at the comma.
+    let remark = "Do you want the lights off? Or a little on?"
+    XCTAssertEqual(RemarkKind.classify(remark), .choice)
+    XCTAssertEqual(RemarkKind.focus(of: remark), remark)
+    XCTAssertEqual(RemarkKind.classify("Do you want to go out? Or would you rather stay in?"),
+                   .choice)
+    // A new question that is not the other half of a choice stays on its own.
+    XCTAssertEqual(RemarkKind.focus(of: "Do you want the lights off? Are you cold?"),
+                   "Are you cold?")
+  }
+
+  func testSoundsAloneAreNotARemark() {
+    // Heard on the iPad between real remarks.
+    XCTAssertTrue(RemarkKind.isOnlySounds("Oh."))
+    XCTAssertTrue(RemarkKind.isOnlySounds("Hmm. Mm."))
+    XCTAssertTrue(RemarkKind.isOnlySounds("Mm-hm"))
+    XCTAssertTrue(RemarkKind.isOnlySounds("Uh-huh."))
+    XCTAssertFalse(RemarkKind.isOnlySounds("Hmm. How is it, then? Mm."))
+    XCTAssertFalse(RemarkKind.isOnlySounds("Oh, you're awake."))
+    XCTAssertFalse(RemarkKind.isOnlySounds("Okay."))
+    XCTAssertFalse(RemarkKind.isOnlySounds("Hi."))
+    XCTAssertFalse(RemarkKind.isOnlySounds(""))
+  }
+
   func testYesNoQuestions() {
     XCTAssertEqual(RemarkKind.classify("Do you want some tea?"), .yesNo)
     XCTAssertEqual(RemarkKind.classify("Can you pass me the remote?"), .yesNo)

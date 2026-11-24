@@ -14,6 +14,10 @@ struct Suggestion {
   let factsUsed: Int
   /// Why the replies came from `source`.
   let reason: RouteReason
+  /// What the model wrote, before any check; for the debug evaluation.
+  var rawText = ""
+  /// The facts that were in the request; for the debug evaluation.
+  var sentFacts: [String] = []
 }
 
 /// Drafts replies through Firebase AI Logic, on-device first.
@@ -126,6 +130,22 @@ final class ReplyEngine: @unchecked Sendable {
   /// The remark being answered is quoted in it too: after a question the user left
   /// unanswered (tea or coffee), the model answered the next one ("Should I open the window
   /// a little?") with "Yes, I need more tea."
+  /// A short code for the wording of every request, so two evaluation runs can be told apart
+  /// when the wording changed (FNV-1a, stable across launches unlike `hashValue`).
+  static var requestFingerprint: String {
+    let kinds: [RemarkKind] = [.yesNo, .choice, .open, .statement, .scene]
+    let parts = [conversationInstructions, memoryInstructions,
+                 HintExpansion.request(for: "word", answering: "Remark?")]
+      + kinds.map { formatReminder(for: $0, answering: "Remark?") }
+      + Direction.allCases.map { formatReminder(for: $0, answering: "Remark?") }
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in parts.joined(separator: "\n").utf8 {
+      hash ^= UInt64(byte)
+      hash = hash &* 0x0000_0100_0000_01b3
+    }
+    return String(hash, radix: 16)
+  }
+
   private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
     "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(kind.slotMeanings) \(sentenceRule)"
   }
@@ -237,7 +257,7 @@ final class ReplyEngine: @unchecked Sendable {
         try Task.checkCancellation()
         do {
           let limit = step == .cloudThenDevice || step == .cloud ? Self.cloudStepLimit : nil
-          let (replies, source) = try await Self.within(limit) { [self] in
+          let (replies, source, raw) = try await Self.within(limit) { [self] in
             try await draft(request, step: step, plan: plan, roles: roles, remark: remark,
                             hint: hint, onPartial: onPartial)
           }
@@ -247,7 +267,8 @@ final class ReplyEngine: @unchecked Sendable {
                               seconds: Self.elapsed(since: start),
                               withheldFacts: DraftPrompt.withheld(request, for: step),
                               factsUsed: DraftPrompt.facts(request, for: step).count,
-                              reason: plan.reason(after: step, ranOn: source))
+                              reason: plan.reason(after: step, ranOn: source), rawText: raw,
+                              sentFacts: DraftPrompt.facts(request, for: step).map(\.text))
           }
           print("[ReplyEngine] \(step) request declined")
         } catch {
@@ -283,7 +304,7 @@ final class ReplyEngine: @unchecked Sendable {
   private func draft(_ request: DraftRequest, step: RoutePlan.Step, plan: RoutePlan,
                      roles: [SlotRole], remark: String?, hint: String?,
                      onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
-    -> (replies: [Reply], source: ReplySource) {
+    -> (replies: [Reply], source: ReplySource, raw: String) {
     let model: any LanguageModelProvider
     switch step {
     case .device: model = onDeviceModel()
@@ -325,7 +346,7 @@ final class ReplyEngine: @unchecked Sendable {
     }
     let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: request.avoid,
                                    context: context, complete: true)
-    return (Self.finished(parsed, roles: roles, hint: hint), source)
+    return (Self.finished(parsed, roles: roles, hint: hint), source, text)
   }
 
   /// The replies to show once the model has finished. For a hint: the ones built on it, and
@@ -417,6 +438,27 @@ final class ReplyEngine: @unchecked Sendable {
       // the user said, or in what the other person said when the user agreed with it.
       let source = FactParser.groundingSource(partner: partner, spoken: spoken)
       return FactParser.parse(text).filter { FactParser.isGrounded($0.text, in: source) }
+    }
+  }
+
+  // MARK: - Question back
+
+  /// One question to offer after a yes-or-no answer, written now that the answer is known
+  /// (see `QuestionBack`). On the device only: the answer can name a fact that stays on the
+  /// iPad, and without the model the question drafted with the replies is used instead. Nil
+  /// when nothing usable came back.
+  func questionBack(remark: String, answer: String) async throws -> String? {
+    guard onDeviceAvailable else { return nil }
+    return try await gate.enqueue { [self] in
+      let session = ai.generativeModelSession(model: onDeviceModel(),
+                                              instructions: QuestionBack.instructions)
+      let text = try await session.respond(
+        to: QuestionBack.prompt(remark: remark, answer: answer)).content
+      try Task.checkCancellation()
+      if Self.logsRawOutput {
+        print("[ReplyEngine] raw question back: \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
+      }
+      return QuestionBack.parse(text, remark: remark, answer: answer).map(ReplyParser.calm)
     }
   }
 

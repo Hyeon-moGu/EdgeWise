@@ -78,7 +78,7 @@ public enum ReplyParser {
   /// whole. A reply that only names part of what they said is not an echo: to "Do you want
   /// to watch the movie or go for a walk?" the answers "Go for a walk." and "Watch the
   /// movie." are exactly right, and both are made of the question's own words.
-  private static func isEcho(_ key: String, of remarkSentences: [String]) -> Bool {
+  static func isEcho(_ key: String, of remarkSentences: [String]) -> Bool {
     guard key.count >= 8 else { return false }
     return remarkSentences.contains { sentence in
       sentence.contains(key) && Double(key.count) >= 0.6 * Double(sentence.count)
@@ -86,7 +86,7 @@ public enum ReplyParser {
   }
 
   /// The remark split into sentences, each normalized.
-  private static func sentences(_ remark: String) -> [String] {
+  static func sentences(_ remark: String) -> [String] {
     remark.components(separatedBy: CharacterSet(charactersIn: ".?!\n"))
       .map(normalized)
       .filter { !$0.isEmpty }

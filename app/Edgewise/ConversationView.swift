@@ -483,12 +483,22 @@ struct ConversationView: View {
     if choosingMore {
       return Self.moreOrder.map { .more($0) }
     }
+    if showsFollowUp, let followUp = model.followUp {
+      // After the yes or no was said, the question back stays where it was drafted.
+      let place = followUp.slot ?? 2
+      return (0 ..< 4).map { $0 == place ? .reply(followUp) : .empty }
+    }
     let replies = model.replies
     let thinking = model.isThinking && !model.keepsTilesWhileThinking
     let placed = replies.contains { $0.slot != nil }
+    // With nods and shakes a yes-or-no question is answered straight away, so the last
+    // tile ("Not sure") could never be chosen: it is left out. The question back in the
+    // third is offered once the answer has been said.
+    let hidesLast = usesLadder && Array(model.pendingRoles.prefix(2)) == [.yes, .no]
     return (0 ..< 4).map { index in
       let reply = placed ? replies.first { $0.slot == index }
         : (index < replies.count ? replies[index] : nil)
+      if hidesLast, index == 3, reply != nil { return .empty }
       if let reply { return .reply(reply) }
       // Tiles fill in one by one as the model writes them; the rest show progress.
       if thinking {
@@ -500,8 +510,16 @@ struct ConversationView: View {
 
   /// Nothing to offer yet: the user has just spoken and the other person has not answered.
   private var waitingForThem: Bool {
-    model.replies.isEmpty && !model.isThinking && !choosingMore
+    model.replies.isEmpty && !model.isThinking && !choosingMore && !showsFollowUp
   }
+
+  /// The question back is offered after a yes-or-no answer (see `model.followUp`).
+  private var showsFollowUp: Bool {
+    usesLadder && model.followUp != nil && model.replies.isEmpty && !model.isThinking
+      && !choosingMore && !handsFreeMenu && phrasePage == nil
+  }
+
+  private static let followUpSkipID = "followup-skip"
 
   @ViewBuilder
   private var tiles: some View {
@@ -852,6 +870,13 @@ struct ConversationView: View {
         }
       }
     }
+    if showsFollowUp {
+      // Only the question back: a nod says it, a shake passes on it.
+      targets.append(ScanTarget(id: Self.followUpSkipID, speaks: false) {
+        model.dismissFollowUp()
+      })
+      return targets
+    }
     if usesLadder {
       // Nods and shakes: the tiles one at a time, then the way out, then the tiles again.
       // The buttons at the side are left out. Tried on a device, going past six of them to
@@ -881,10 +906,17 @@ struct ConversationView: View {
     }
     var yes: String?
     var no: String?
+    // A reply the user gave before ("LAST TIME") goes back in the slot it was picked from,
+    // so in a yes-or-no question it can take the YES or NO place. It still answers that way:
+    // seen on the iPad, a recalled yes took the YES tile's place and the question could no
+    // longer be answered with a nod or a shake.
+    let yesNoLayout = Array(model.pendingRoles.prefix(2)) == [.yes, .no]
     for (index, slot) in slots.enumerated() {
       guard case let .reply(reply) = slot else { continue }
-      if reply.role == .yes, yes == nil { yes = tileID(index, slot) }
-      if reply.role == .no, no == nil { no = tileID(index, slot) }
+      let role = reply.role == .usual && yesNoLayout && index < 2
+        ? model.pendingRoles[index] : reply.role
+      if role == .yes, yes == nil { yes = tileID(index, slot) }
+      if role == .no, no == nil { no = tileID(index, slot) }
     }
     return (yes, no)
   }
@@ -905,11 +937,12 @@ struct ConversationView: View {
     let replyCount = ids.prefix { !Self.isOutsideTiles($0) }.count
     model.access.setTargets(ids, replyCount: replyCount, yes: direct.yes, no: direct.no,
                             immediate: Set(targets.filter { !$0.speaks }.map(\.id)),
-                            tiles: pointableTiles)
+                            tiles: pointableTiles,
+                            skip: showsFollowUp ? Self.followUpSkipID : nil)
   }
 
   private static func isOutsideTiles(_ id: String) -> Bool {
-    id == ladderBarID || id.hasPrefix("rail-") || id.hasPrefix("bar-")
+    id == ladderBarID || id == followUpSkipID || id.hasPrefix("rail-") || id.hasPrefix("bar-")
   }
 
   /// Whether choosing this item says something aloud.
@@ -995,6 +1028,7 @@ struct ConversationView: View {
     // Kept short: the top bar has room for about thirty characters beside the buttons.
     // How to stop it is written on the tile itself, where the user is looking.
     if model.access.pendingID != nil { return "Saying it" }
+    if showsFollowUp { return "\(method.yesName): say it · \(method.noName): skip" }
     if model.access.answersDirectly {
       return "\(method.yesName): yes · \(method.noName): no"
     }
@@ -1023,6 +1057,7 @@ struct ConversationView: View {
     if model.access.pendingID == id { return SignalBadge.stopCue(model.access.method.noName) }
     guard offering, model.access.focusID == id, model.access.pendingID == nil else { return nil }
     let yes = model.access.method.yesName
+    if showsFollowUp { return "Say this too? \(yes)" }
     return speaks(id) ? "Say this? \(yes)" : "\(yes) to choose"
   }
 
@@ -1032,11 +1067,12 @@ struct ConversationView: View {
     guard usesLadder else { return nil }
     if model.access.pendingID == id { return SignalBadge.stopCue(model.access.method.noName) }
     guard model.access.answersDirectly else { return offerSignal(for: id) }
-    switch reply.role {
-    case .yes: return model.access.method.yesName
-    case .no: return model.access.method.noName
-    default: return nil
-    }
+    // By place rather than by label: a "Last time" reply in the YES place is said by a nod
+    // too (see `directAnswers`), and the tile must say so.
+    let direct = directAnswers
+    if id == direct.yes { return model.access.method.yesName }
+    if id == direct.no { return model.access.method.noName }
+    return nil
   }
 
   /// Rail buttons that open a screen scanning cannot operate.

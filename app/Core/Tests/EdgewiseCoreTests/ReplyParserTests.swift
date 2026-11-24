@@ -210,16 +210,18 @@ final class ReplyParserCheckTests: XCTestCase {
     XCTAssertEqual(filled[2].text, "Can you tell me more?")
   }
 
-  func testChoiceRepliesAreKeptWordForWord() {
-    // B21, measured: the "Yes," and "No," in front are not rewritten.
+  func testChoiceRepliesLoseOnlyTheYesOrNoInFront() {
+    // B21, measured. Kept word for word until the live sessions of 2026-11-25, where a yes in
+    // front of nearly every answer to a choice or an open question read wrong; only that
+    // opener is taken off now.
     let remark = "Emily called. Do you want to go to the Mariners game on Sunday, or have lunch"
       + " at home?"
     let text = "1. Yes, I want to watch the game.\n2. No, I’ll have lunch at home."
       + "\n3. Is the game at noon?\n4. I want to see my daughter."
     let parsed = ReplyParser.parse(text, roles: RemarkKind.choice.roles, echoOf: remark,
                                    context: [], complete: true)
-    XCTAssertEqual(parsed.map(\.text), ["Yes, I want to watch the game.",
-                                        "No, I’ll have lunch at home.", "Is the game at noon?",
+    XCTAssertEqual(parsed.map(\.text), ["I want to watch the game.",
+                                        "I’ll have lunch at home.", "Is the game at noon?",
                                         "I want to see my daughter."])
   }
 

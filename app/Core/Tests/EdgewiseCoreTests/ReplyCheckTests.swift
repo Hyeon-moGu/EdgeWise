@@ -106,6 +106,28 @@ final class ReplyCheckTests: XCTestCase {
 
   // MARK: - The ASK tile asks
 
+  func testAYesOrNoInFrontOfAnOpenAnswerOrAChoiceIsTakenOff() {
+    // Seen in every live session on the iPad (2026-11-25).
+    XCTAssertEqual(check("Yes, I want soup.", .answer, remark: "What would you like for lunch?"),
+                   "I want soup.")
+    XCTAssertEqual(check("Yes, something healthy.", .answer), "Something healthy.")
+    XCTAssertEqual(check("No, I want the lights off.", .first,
+                         remark: "Do you want the lights off, or a little on?"),
+                   "I want the lights off.")
+    XCTAssertEqual(check("Yes, I want coffee.", .second), "I want coffee.")
+  }
+
+  func testOnlyAYesOrNoSetOffAsAnOpenerIsTakenOff() {
+    XCTAssertEqual(check("No one called today.", .answer), "No one called today.")
+    XCTAssertEqual(check("No, thanks.", .answer), "No, thanks.")
+    XCTAssertEqual(check("Nobody, really.", .answer), "Nobody, really.")
+    // Where a yes or a no is the answer, or a natural way to react, it stays.
+    XCTAssertEqual(check("Yes, I took it.", .yes, remark: "Did you take your medicine?"),
+                   "Yes, I took it.")
+    XCTAssertEqual(check("Yes, that is wonderful!", .react), "Yes, that is wonderful!")
+    XCTAssertEqual(check("No, I want water.", .neither), "No, I want water.")
+  }
+
   func testAnAskTileIsAQuestion() {
     // B03: a statement under the ASK label.
     XCTAssertNil(check("I want to know more.", .ask))

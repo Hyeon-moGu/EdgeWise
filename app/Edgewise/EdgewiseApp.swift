@@ -12,8 +12,10 @@ struct EdgewiseApp: App {
     // console for each simulator or device.
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
+      Snapshot.listenForCaptureRequests()
       // The scripted conversation starts straight away, without the introduction.
-      if ProcessInfo.processInfo.arguments.contains("-partnerscript") {
+      let arguments = ProcessInfo.processInfo.arguments
+      if arguments.contains("-partnerscript") || arguments.contains("-live") {
         UserDefaults.standard.set(true, forKey: "hasOnboarded")
       }
     #endif
@@ -33,6 +35,14 @@ struct EdgewiseApp: App {
               Snapshot.capture(named: name)
               return
             }
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("-evaluate") {
+              await AppConfig.shared.refresh()
+              let runs = arguments.firstIndex(of: "-runs")
+                .flatMap { $0 + 1 < arguments.count ? Int(arguments[$0 + 1]) : nil } ?? 3
+              await EvaluationRun.run(engine: model.engine, runs: runs)
+              return
+            }
             if ProcessInfo.processInfo.arguments.contains("-selftest") {
               await AppConfig.shared.refresh()
               await model.runSelfTest()
@@ -41,10 +51,19 @@ struct EdgewiseApp: App {
             if ProcessInfo.processInfo.arguments.contains("-partnerscript") {
               await model.engine.prepare()
               await AppConfig.shared.refresh()
-              let arguments = ProcessInfo.processInfo.arguments
               await model.runPartnerScript(blinks: arguments.contains("-blinks"),
                                            gaze: arguments.contains("-gaze"),
                                            point: arguments.contains("-point"))
+              return
+            }
+            if arguments.contains("-questionback") {
+              await QuestionBackTrial.run(engine: model.engine)
+              return
+            }
+            if arguments.contains("-live") {
+              await model.engine.prepare()
+              await AppConfig.shared.refresh()
+              await model.startLiveTest()
               return
             }
           #endif

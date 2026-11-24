@@ -341,9 +341,9 @@ final class ScanAccess: ObservableObject {
   /// The ids carry the replies' words, so when a tile's words change it is a new item and
   /// anything pointed at the old one is dropped.
   func setTargets(_ ids: [String], replyCount: Int, yes: String?, no: String?,
-                  immediate: Set<String> = [], tiles: [String?] = []) {
+                  immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil) {
     let new = GestureSelection.Targets(ids: ids, replyCount: replyCount, yes: yes, no: no,
-                                       immediate: immediate, tiles: tiles)
+                                       immediate: immediate, tiles: tiles, skip: skip)
     guard new != targets else { return }
     targets = new
     if usesSignals {

@@ -30,6 +30,37 @@ final class GestureSelectionTests: XCTestCase {
     _ = selection.handle(.yes, at: 7.5)         // not no
   }
 
+  // MARK: - The question back, after a yes-or-no answer
+
+  /// After the yes or no was said: only the question back is offered, and a shake passes.
+  private func questionBack() -> GestureSelection {
+    var selection = GestureSelection(confirmDelay: 1.2)
+    selection.setTargets(.init(ids: ["tile-2", "followup-skip"], replyCount: 1,
+                               immediate: ["followup-skip"], skip: "followup-skip"), at: 0)
+    return selection
+  }
+
+  func testTheQuestionBackIsOfferedAndANodSaysIt() {
+    var selection = questionBack()
+    XCTAssertEqual(selection.offered, "tile-2")
+    XCTAssertEqual(selection.handle(.yes, at: 5), [.armed("tile-2")])
+    XCTAssertEqual(selection.tick(at: 6.3), [.select("tile-2")])
+  }
+
+  func testAShakePassesOnTheQuestionBack() {
+    var selection = questionBack()
+    XCTAssertEqual(selection.handle(.no, at: 5), [.select("followup-skip")])
+    XCTAssertNil(selection.offered)
+  }
+
+  func testAShakeTakesTheQuestionBackBackAndTheNextShakePasses() {
+    var selection = questionBack()
+    _ = selection.handle(.yes, at: 5)
+    XCTAssertEqual(selection.handle(.no, at: 5.5), [.cancelled])
+    XCTAssertEqual(selection.tick(at: 8), [])
+    XCTAssertEqual(selection.handle(.no, at: 8), [.select("followup-skip")])
+  }
+
   // MARK: - A yes-or-no question
 
   func testANodSaysTheYesReplyAfterTheCountdown() {

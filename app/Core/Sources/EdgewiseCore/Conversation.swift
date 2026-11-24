@@ -199,6 +199,20 @@ public enum RemarkKind: String, Sendable {
     return sentences
   }
 
+  /// True when only sounds were heard, no words: "Oh.", "Hmm.", "Mm-hm." Live listening
+  /// picks these up from the room and from the person using the app (seen on the iPad: "Oh."
+  /// right after the app had spoken). There is nothing in them to answer, and drafting for
+  /// them would take away the replies on screen.
+  public static func isOnlySounds(_ remark: String) -> Bool {
+    let all = words(plain(remark).replacingOccurrences(of: "-", with: ""))
+    return !all.isEmpty && all.allSatisfy { sounds.contains($0) }
+  }
+
+  private static let sounds: Set<String> = [
+    "oh", "ooh", "ah", "ahh", "aah", "aha", "hmm", "hm", "mm", "mmm", "mhm", "mmhm", "uh",
+    "uhh", "um", "umm", "er", "erm", "huh", "uhhuh", "eh", "ha", "hah", "whoa", "ow",
+  ]
+
   // MARK: Reading the words
 
   /// Lower case with straight apostrophes, so "When’s dinner?" reads like "when's dinner?".
@@ -263,6 +277,11 @@ public enum RemarkKind: String, Sendable {
   private static func asking(in sentences: [String]) -> String? {
     let asking = sentences.filter { asksSomething(plain($0)) }
     guard let last = asking.last else { return nil }
+    // "Do you want the lights off? Or a little on?" is one question asked in two breaths
+    // (heard that way on the iPad). The second half alone names only one of the options.
+    if words(plain(last)).first == "or", let index = sentences.lastIndex(of: last), index > 0 {
+      return sentences[index - 1] + " " + last
+    }
     // "Tell me the truth, please." presses too; "Tell me the truth about Emily." asks.
     let presses = rest(afterLeading: "tell me the truth", in: stripped(words(plain(last))))
       .map { stripped(Array($0)).isEmpty } ?? false

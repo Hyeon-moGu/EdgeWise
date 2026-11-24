@@ -3,10 +3,12 @@ import Foundation
 /// Checks on one reply line after the model has written it, before it becomes a tile.
 ///
 /// A tile can be spoken by a nod, so the YES and NO tiles must hold what their label says,
-/// and a slot is worth more than a line that repeats another one. Every check here only keeps
-/// a line or drops it: a dropped line leaves its slot to the plain stand-in from
-/// `ReplyParser.standIn(for:)`, and nothing the model wrote is reworded. When a rule is unsure
-/// it keeps the line, since a guard that drops a good reply leaves the user less to say.
+/// and a slot is worth more than a line that repeats another one. The checks keep a line or
+/// drop it: a dropped line leaves its slot to the plain stand-in from
+/// `ReplyParser.standIn(for:)`. The one change made to wording is a yes or a no in front of
+/// an answer to an open question or a choice, which answers nothing there (see
+/// `withoutYesOrNo`). When a rule is unsure it keeps the line, since a guard that drops a
+/// good reply leaves the user less to say.
 ///
 /// Each check looks only at the line, the remark, the context and the lines before it, so it
 /// gives the same answer while the reply is streaming and once it is complete: a tile never
@@ -69,10 +71,26 @@ public enum ReplyCheck {
          !touchesHealth(([remark ?? ""] + context).joined(separator: " ")) {
         return nil
       }
+    case .answer, .first, .second:
+      return withoutYesOrNo(text)
     default:
       break
     }
     return text
+  }
+
+  /// "Yes, I want soup." to "What would you like for lunch?" and "Yes, I want the lights
+  /// off." to "Do you want the lights off, or a little on?": a yes or a no answers nothing
+  /// there, and the on-device model put one in front of most such answers in every live
+  /// session on the iPad (2026-11-25). What follows it is the answer. Only an opener set off
+  /// by a comma or a full stop counts ("No one called." stays), and a short rest stays as it
+  /// was ("No, thanks.").
+  static func withoutYesOrNo(_ text: String) -> String {
+    let opener = #"^\s*(?i:yes|yeah|yep|yup|no|nope|nah)[,.!]\s+"#
+    guard let range = text.range(of: opener, options: .regularExpression) else { return text }
+    let rest = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
+    guard rest.split(separator: " ").count >= 2 else { return text }
+    return rest.prefix(1).uppercased() + rest.dropFirst()
   }
 
   /// True when two replies say the same thing in nearly the same words, so the second one
