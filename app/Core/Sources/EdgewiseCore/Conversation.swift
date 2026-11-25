@@ -134,22 +134,6 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// A second wording of the slots, used by a debug run that compares it with `slotMeanings`.
-  public var trialSlotMeanings: String {
-    switch self {
-    case .yesNo:
-      "1 says yes, 2 says no, 3 asks the other person a short question about it, 4 is unsure or says later."
-    case .choice:
-      "1 picks the first option, 2 picks the second option, 3 asks which one the other person would pick, 4 wants something else."
-    case .open:
-      "1 and 2 are two different short answers, 3 asks the other person the same thing, 4 does not know."
-    case .statement:
-      "1 reacts to what they said, 2 adds a short comment of the user's own, 3 asks the other person a question about it, 4 proposes a next step."
-    case .scene:
-      slotMeanings
-    }
-  }
-
   /// Decides the kind from the wording alone.
   ///
   /// Rules, not a model: the small on-device model does not branch reliably. A nod speaks the

@@ -14,7 +14,6 @@
       // does not control.
       engine.setStyle(summary: nil)
       ReplyEngine.hintsStayOnDevice = ProcessInfo.processInfo.arguments.contains("-hintdevice")
-      ReplyEngine.usesTrialWording = ProcessInfo.processInfo.arguments.contains("-trialwording")
       await engine.prepare()
       let config = AppConfig.shared
       print("[Eval] START \(runs) \(runs == 1 ? "run" : "runs"), "
@@ -25,7 +24,6 @@
         + "\(ReplyEngine.requestFingerprint)"
         + (config.replyInstructions != nil ? " · instructions from Remote Config" : "")
         + (ReplyEngine.hintsStayOnDevice ? " · hints on the device first" : "")
-        + (ReplyEngine.usesTrialWording ? " · trial wording" : "")
         + " · style profile cleared, model loaded before timing")
       var drafts: [EvaluationRecord] = []
       var memory: [MemoryRecord] = []

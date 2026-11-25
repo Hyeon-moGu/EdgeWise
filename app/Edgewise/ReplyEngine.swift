@@ -59,12 +59,9 @@ final class ReplyEngine: @unchecked Sendable {
     static var logsRawOutput = false
     /// Set by `-hintdevice`: draft hints on the device first, for comparison.
     static var hintsStayOnDevice = false
-    /// Set by `-trialwording`: ask with `RemarkKind.trialSlotMeanings`, for comparison.
-    static var usesTrialWording = false
   #else
     static let logsRawOutput = false
     static let hintsStayOnDevice = false
-    static let usesTrialWording = false
   #endif
 
   /// How long Gemini may stay silent before the on-device model takes over. It limits
@@ -132,8 +129,7 @@ final class ReplyEngine: @unchecked Sendable {
   /// The format line closing every request, quoting the remark: without it the on-device
   /// model echoes the other person, answers in one word or answers an earlier question.
   private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
-    let meanings = usesTrialWording ? kind.trialSlotMeanings : kind.slotMeanings
-    return "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(meanings) \(sentenceRule)"
+    "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(kind.slotMeanings) \(sentenceRule)"
   }
 
   private static func formatReminder(for direction: Direction, answering remark: String?)
