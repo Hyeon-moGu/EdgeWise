@@ -34,6 +34,11 @@ Built with **Firebase AI Logic** hybrid inference. The two models have different
 </p>
 <p align="center"><sub>A yes-or-no question answered with a nod. The reply is shown with a ring closing round it before it is spoken, and a shake takes it back. The mark beside the app name says where the replies were written.</sub></p>
 
+| Ask Gemini for a different set | See what ran where |
+|:---:|:---:|
+| <img src="images/screens/different-replies.png" width="420" alt="Replies written by Gemini to “How are you feeling this afternoon?”, one offered with “Say this? Nod”, beside the app name “Cloud · you asked for different replies · 3 private facts stayed here”"> | <img src="images/screens/activity.png" width="420" alt="The Activity tab of the Memory sheet: 4 requests on this device and 2 in the cloud, the Use the cloud model switch with its explanation, and the first row of the list"> |
+| <sub>Device-only facts are left out of the request and counted beside the app name.</sub> | <sub>Requests counted by where they ran, and the switch that turns the cloud off.</sub> |
+
 ## What it does
 
 | Feature | How it behaves |
@@ -124,6 +129,9 @@ With the cloud switched off, every request runs on the on-device model alone and
 unavailable. Without an on-device model, replies are answered by Gemini through the same
 `HybridModel`; early drafts, fact learning and the question back need the on-device model.
 
+With no network (Airplane Mode), listening, drafting and speaking carry on on the device, and a
+request that asks Gemini first is answered by the on-device model.
+
 ```mermaid
 flowchart TD
   A([Request for replies]) --> B{Cloud switched on?}
@@ -189,7 +197,11 @@ Rules that hold on every route:
   ([`RoutingTests.swift`](app/Core/Tests/EdgewiseCoreTests/RoutingTests.swift)).
 
 The route and its reason are shown beside the app name: "On this device · private facts in
-use", "Cloud · you asked for different replies · 2 private facts stayed here".
+use", "Cloud · you asked for different replies · 3 private facts stayed here".
+
+<p align="center">
+  <img src="images/screens/route-mark.png" width="860" alt="The top bar: the app name “Edgewise”, the mark “Cloud · you asked for different replies · 3 private facts stayed here”, and the hint “Nod: say it · Shake: next”">
+</p>
 
 > [!NOTE]
 > The Firebase Apple SDK is pinned to 12.19.0 (`exactVersion` in `app/project.yml`). 12.19 is
