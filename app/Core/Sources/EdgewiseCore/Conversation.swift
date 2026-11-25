@@ -124,7 +124,7 @@ public enum RemarkKind: String, Sendable {
     case .yesNo:
       "1 says yes, 2 says no, 3 asks a new question about it, 4 is unsure or says later."
     case .choice:
-      "1 picks the first option, 2 picks the second option, 3 asks a new question about it, 4 wants something else."
+      "1 picks the first option, 2 picks the second option, 3 asks which one the other person would pick, 4 wants something else."
     case .open:
       "1 and 2 are two different short answers, 3 asks a new question back, 4 does not know."
     case .statement:

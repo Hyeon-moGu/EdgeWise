@@ -35,18 +35,19 @@ public enum FactRanker {
     .sorted { ($0.strength, -$0.distance) > ($1.strength, -$1.distance) }
   }
 
-  /// The facts to put in the prompt: every word match and, for an open question or a
-  /// statement, at most two topic-only matches.
+  /// The facts to put in the prompt: every word match and, for an open question, at most two
+  /// topic-only matches.
   ///
-  /// A yes-or-no question or a choice gets word matches only: a topic match would not change
-  /// the answer, only pin the request to the device and mark what was said as private.
+  /// Anything else gets word matches only. A topic match does not change a yes, a no or a
+  /// choice, and under a statement the model turns it into a reply of its own ("I get tired"
+  /// to news about the nurse); either way it would only pin the request to the device and mark
+  /// what was said as private.
   public static func relevant(to remark: String, in facts: [MemoryFact],
                               limit: Int = 4) -> [MemoryFact] {
     let all = scores(for: remark, in: facts)
     let strong = all.filter { $0.strength == 2 }
-    let kind = RemarkKind.classify(remark)
-    let topical = kind == .yesNo || kind == .choice ? []
-      : Array(all.filter { $0.strength == 1 }.prefix(2))
+    let topical = RemarkKind.classify(remark) == .open
+      ? Array(all.filter { $0.strength == 1 }.prefix(2)) : []
     return Array((strong + topical).prefix(limit)).map(\.fact)
   }
 

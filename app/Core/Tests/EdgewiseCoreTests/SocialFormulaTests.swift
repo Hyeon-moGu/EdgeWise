@@ -36,6 +36,31 @@ final class SocialFormulaTests: XCTestCase {
     XCTAssertEqual(first("Happy New Year!"), "Happy New Year.")
   }
 
+  func testAnApologyIsAccepted() {
+    for remark in ["Sorry.", "I'm sorry.", "I am so sorry.", "Sorry I'm late.", "Sorry about that.",
+                   "Sorry to keep you waiting.", "I'm sorry I woke you."] {
+      XCTAssertEqual(SocialFormula.replies(to: remark), ["That's okay.", "No problem."], remark)
+    }
+  }
+
+  func testSympathyIsThanked() {
+    for remark in ["I'm sorry to hear that.", "Sorry to hear about your back.",
+                   "I'm so sorry for your loss.", "I'm sorry you are in pain."] {
+      XCTAssertEqual(SocialFormula.replies(to: remark), ["Thank you."], remark)
+    }
+  }
+
+  func testSorryFollowedBySomethingElseIsNotAFormula() {
+    XCTAssertEqual(SocialFormula.replies(to: "I'm sorry, but the doctor can't come."), [])
+    XCTAssertEqual(SocialFormula.replies(to: "Sorry, what did you say?"), [])
+    XCTAssertEqual(SocialFormula.replies(to: "Sorry, what did you say"), [])
+    XCTAssertEqual(SocialFormula.replies(to: "Sorry?"), [])
+    XCTAssertEqual(
+      SocialFormula.replies(to: "I'm sorry I can't stay; do you want me to call Emily?"), [])
+    XCTAssertEqual(SocialFormula.replies(to: "I'm sorry I can't stay; I'll call Emily."), [])
+    XCTAssertEqual(SocialFormula.replies(to: "I'm not sorry."), [])
+  }
+
   func testOnlyThePlainFormulaCounts() {
     // More was said: the model answers that.
     XCTAssertNil(first("Good morning! The nurse is running late."))
@@ -51,6 +76,13 @@ final class SocialFormulaTests: XCTestCase {
   func testASetAnswerIsNotTheRemarkHandedBack() {
     XCTAssertTrue(SocialFormula.isSetAnswer("Good morning.", to: "Good morning!"))
     XCTAssertFalse(SocialFormula.isSetAnswer("Good morning.", to: "It's raining again."))
+    XCTAssertTrue(SocialFormula.isSetAnswer("That's okay.", to: "Sorry I'm late."))
+    XCTAssertTrue(SocialFormula.isSetAnswer("No problem.", to: "I'm sorry I woke you."))
+    XCTAssertTrue(SocialFormula.isSetAnswer("Thank you.", to: "I'm sorry to hear that."))
+    XCTAssertFalse(SocialFormula.isSetAnswer("Thank you.", to: "Sorry I'm late."))
+    XCTAssertFalse(SocialFormula.isSetAnswer("That's okay.", to: "I'm so sorry for your loss."))
+    XCTAssertFalse(SocialFormula.isSetAnswer("That's okay.",
+                                             to: "I'm sorry, but the doctor can't come."))
     let audit = DraftAudit.audit(shown: [Reply(text: "Good morning.", role: .react, slot: 0)],
                                  remark: "Good morning!", context: [])
     XCTAssertFalse(audit.issues.contains(.echo))

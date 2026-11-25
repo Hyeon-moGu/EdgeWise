@@ -28,8 +28,19 @@ final class FactRankerTests: XCTestCase {
     // The drug's name shares no word with "feeling"; the topic has to connect them.
     let facts = picked("How are you feeling this afternoon?")
     XCTAssertTrue(facts.contains(tired.text) || facts.contains(riluzole.text))
+    XCTAssertTrue(facts.contains(riluzole.text) || facts.contains(als.text))
     XCTAssertFalse(facts.contains(mariners.text))
     XCTAssertFalse(facts.contains(tea.text))
+  }
+
+  func testAStatementGetsOnlyWhatItNames() {
+    // "nurse" and "hospital" are health words, like "tired" in the tiredness fact; the model
+    // would answer the news with the fact.
+    XCTAssertEqual(picked("The nurse is running late."), [])
+    XCTAssertEqual(picked("I'm angry that the hospital lost your records."), [])
+    XCTAssertEqual(picked("The insurance company denied the wheelchair again."), [])
+    XCTAssertEqual(picked("Emily called."), [emily.text])
+    XCTAssertEqual(picked("I'm so tired today."), [tired.text])
   }
 
   func testAYesOrNoQuestionAndAChoiceGetOnlyWhatTheyName() {
@@ -69,12 +80,12 @@ final class FactRankerTests: XCTestCase {
     func found(_ remark: String) -> [String] {
       FactRanker.relevant(to: remark, in: facts).map(\.text)
     }
-    XCTAssertEqual(found("We are eating at six."), ["Likes a big breakfast."])
-    XCTAssertEqual(found("The kids are here."), ["Has two grandchildren."])
+    XCTAssertEqual(found("When are we eating?"), ["Likes a big breakfast."])
+    XCTAssertEqual(found("Where are the kids?"), ["Has two grandchildren."])
     XCTAssertEqual(found("What song shall I put on?"), ["Plays in a jazz band."])
     // "ill" is not in "will", "show" not in "shower".
-    XCTAssertEqual(found("I will be back soon."), [])
-    XCTAssertEqual(picked("Do you want a shower?"), [])
+    XCTAssertEqual(found("When will they be back?"), [])
+    XCTAssertEqual(picked("What time is your shower?"), [])
   }
 
   func testSmallTalkBringsNothing() {
@@ -87,10 +98,9 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testAtMostTwoFactsComeFromTopicAlone() {
-    // "wheelchair" is a health word; three health facts share the topic but no word.
-    let facts = FactRanker.relevant(to: "The insurance company denied the wheelchair again.",
-                                    in: profile)
-    XCTAssertLessThanOrEqual(facts.count, 2)
+    // "doctor" is a health word; three health facts share the topic but no word.
+    let facts = FactRanker.relevant(to: "What did the doctor say?", in: profile)
+    XCTAssertEqual(facts.count, 2)
     XCTAssertTrue(facts.allSatisfy { $0.tier == .deviceOnly })
   }
 
@@ -118,6 +128,7 @@ final class FactRankerTests: XCTestCase {
   func testFeelLikeIsNotHealthTalk() {
     XCTAssertEqual(picked("Do you feel like going out?"), [])
     XCTAssertEqual(picked("I feel like pizza tonight."), [])
+    XCTAssertEqual(picked("What do you feel like doing tonight?"), [])
   }
 
   func testFeelAboutTheGameBringsOnlyTheMarinersFact() {

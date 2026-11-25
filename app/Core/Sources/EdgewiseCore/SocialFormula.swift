@@ -1,6 +1,7 @@
 import Foundation
 
-/// What people say back to a greeting, thanks, a goodbye or "I love you".
+/// What people say back to a greeting, thanks, a goodbye, an apology, sympathy, "I love you"
+/// or a birthday or holiday wish.
 ///
 /// These have a set answer, and a model asked to "react" and "say how the user feels" writes
 /// around it ("I like this greeting."). The set answer goes in the first one or two tiles;
@@ -12,7 +13,7 @@ public enum SocialFormula {
   /// The replies for the first tile and, when there is a second set answer, the second.
   public static func replies(to remark: String) -> [String] {
     let sentences = remark
-      .components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
+      .components(separatedBy: CharacterSet(charactersIn: ".!?;\n"))
       .map(tokens)
       .filter { !$0.isEmpty }
     guard sentences.count == 1 else { return [] }
@@ -67,7 +68,34 @@ public enum SocialFormula {
     for (pattern, answer) in occasions where opens(pattern) {
       if tail(after: pattern.count, atMost: 2) != nil { return [answer] }
     }
+
+    // "Sorry, what did you say?" asks something; the model answers that.
+    if !remark.contains("?"), let count = sorryLength(all),
+       !all.dropFirst(count).contains(where: questionWords.contains) {
+      if isSympathy(Array(all.dropFirst(count))) {
+        if tail(after: count, atMost: 6) != nil { return ["Thank you."] }
+      } else if tail(after: count, atMost: 5) != nil {
+        return ["That's okay.", "No problem."]
+      }
+    }
     return []
+  }
+
+  /// How many words lead up to and include "sorry": "Sorry", "I'm so sorry", "I am sorry".
+  private static func sorryLength(_ words: [String]) -> Int? {
+    var index = words.starts(with: ["i", "am"]) ? 2 : ["i'm", "im"].contains(words.first) ? 1 : 0
+    while index < words.count, ["so", "very", "really", "truly", "terribly"].contains(words[index]) {
+      index += 1
+    }
+    return index < words.count && words[index] == "sorry" ? index + 1 : nil
+  }
+
+  /// Sorry for what happened to the user, not for what the speaker did: "to hear", or the
+  /// user straight after ("for your loss", "you are in pain"). "Sorry I woke you" apologizes.
+  private static func isSympathy(_ rest: [String]) -> Bool {
+    if rest.starts(with: ["to", "hear"]) { return true }
+    let next = ["for", "about", "that"].contains(rest.first) ? rest.dropFirst().first : rest.first
+    return ["you", "your", "you're"].contains(next)
   }
 
   /// Whether `text` is one of the set answers to `remark`, so it is not counted as repeating
@@ -89,6 +117,10 @@ public enum SocialFormula {
 
   /// Words that turn a formula into something else.
   private static let turns: Set<String> = ["but", "not", "no", "too", "if", "because", "though"]
+
+  private static let questionWords: Set<String> = [
+    "what", "who", "where", "when", "why", "how", "which", "pardon",
+  ]
 
   private static let laterWords: Set<String> = [
     "tomorrow", "later", "soon", "tonight", "then", "on", "next", "in", "this",
