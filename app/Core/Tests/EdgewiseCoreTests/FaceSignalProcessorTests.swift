@@ -83,7 +83,7 @@ final class FaceSignalProcessorTests: XCTestCase {
     var processor = FaceSignalProcessor(confirmDelay: 1.2)
     processor.setTargets(yesNoTargets())
     var events = motion.faceSamples.flatMap { processor.process($0, open: true).events }
-    let lost = FaceSample(time: 2.3, pitch: 0, yaw: 0, eyesClosed: 0, tracked: false)
+    let lost = FaceSample(time: 2.3, pitch: 0, yaw: 0, tracked: false)
     events += processor.process(lost, open: true).events
     XCTAssertEqual(events, [.armed("tile-0"), .cancelled])
     XCTAssertNil(processor.selection.pending)
@@ -93,31 +93,11 @@ final class FaceSignalProcessorTests: XCTestCase {
     // Lying back under the device: left-right cannot be told from noise at that angle.
     var processor = FaceSignalProcessor()
     processor.setTargets(yesNoTargets())
-    let steep = FaceSample(time: 1, pitch: 80 * .pi / 180, yaw: 0, eyesClosed: 0, tracked: true)
+    let steep = FaceSample(time: 1, pitch: 80 * .pi / 180, yaw: 0, tracked: true)
     XCTAssertEqual(processor.process(steep, open: true).events, [])
     XCTAssertTrue(processor.isSteep)
-    let fine = FaceSample(time: 1.1, pitch: 0.1, yaw: 0, eyesClosed: 0, tracked: true)
+    let fine = FaceSample(time: 1.1, pitch: 0.1, yaw: 0, tracked: true)
     _ = processor.process(fine, open: true)
     XCTAssertFalse(processor.isSteep)
-  }
-
-  func testTwoDeliberateBlinksAnswerNo() {
-    var processor = FaceSignalProcessor(method: .blinks, confirmDelay: 1.2)
-    processor.setTargets(yesNoTargets())
-    var events: [GestureSelection.Event] = []
-    var time = 0.0
-    func feed(closed: Double, for seconds: Double) {
-      for _ in 0 ..< Int(seconds * 60) {
-        time += 1.0 / 60
-        let sample = FaceSample(time: time, pitch: 0, yaw: 0, eyesClosed: closed, tracked: true)
-        events += processor.process(sample, open: true).events
-      }
-    }
-    feed(closed: 0.05, for: 1.5)
-    feed(closed: 0.95, for: 0.6)
-    feed(closed: 0.05, for: 0.3)
-    feed(closed: 0.95, for: 0.6)
-    feed(closed: 0.05, for: 2)
-    XCTAssertEqual(events, [.armed("tile-0"), .armed("tile-1"), .select("tile-1")])
   }
 }

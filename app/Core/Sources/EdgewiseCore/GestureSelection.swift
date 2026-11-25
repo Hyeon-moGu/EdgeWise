@@ -40,8 +40,6 @@ public struct GestureSelection: Sendable {
     /// Items that say nothing aloud (opening a list, going back): a yes chooses them at once,
     /// without the moment to take it back.
     public var immediate: Set<String>
-    /// The four reply tiles by position (0 top-left to 3 bottom-right), for pointing.
-    public var tiles: [String?]
     /// An item a no chooses at once instead of offering the next one: passing on a single
     /// offer (the question back, offered after a yes-or-no question was answered). It is
     /// never offered itself.
@@ -53,14 +51,12 @@ public struct GestureSelection: Sendable {
     public var waitsForNo: Bool
 
     public init(ids: [String] = [], replyCount: Int = 0, yes: String? = nil, no: String? = nil,
-                immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil,
-                waitsForNo: Bool = false) {
+                immediate: Set<String> = [], skip: String? = nil, waitsForNo: Bool = false) {
       self.ids = ids
       self.replyCount = replyCount
       self.yes = yes
       self.no = no
       self.immediate = immediate
-      self.tiles = tiles
       self.skip = skip
       self.waitsForNo = waitsForNo
     }
@@ -143,33 +139,10 @@ public struct GestureSelection: Sendable {
 
   // MARK: - Signals
 
-  /// A nod, a shake or a deliberate blink was recognised.
-  public mutating func handle(_ input: AnswerSignals.Input, at time: TimeInterval) -> [Event] {
+  /// A nod or a shake was recognised.
+  public mutating func handle(_ signal: AnswerSignals.Signal, at time: TimeInterval) -> [Event] {
     guard time >= ignoreUntil, !targets.ids.isEmpty else { return [] }
-    if input == .blink, offered == nil, pending == nil, !answersDirectly {
-      // Blinks have no separate "no", so with nothing offered a blink starts the offering.
-      guard let first = order.first else { return [] }
-      offered = first
-      return [.offered(first)]
-    }
-    return apply(signals.handle(input, at: time, noSpeaks: answersDirectly), at: time)
-  }
-
-  /// The id of the reply tile at a position, if there is one to say.
-  public func tile(at position: Int) -> String? {
-    guard position >= 0, position < targets.tiles.count, let id = targets.tiles[position],
-          targets.ids.contains(id) else { return nil }
-    return id
-  }
-
-  /// A nod made while the face pointed at a tile: that tile is about to be said, whatever
-  /// kind of question was asked. The opposite signal takes it back as usual.
-  public mutating func pick(_ id: String, at time: TimeInterval) -> [Event] {
-    guard time >= ignoreUntil, targets.ids.contains(id), pending != id else { return [] }
-    signals.reset()
-    _ = signals.handle(.yes, at: time, noSpeaks: true)
-    pending = id
-    return [.armed(id)]
+    return apply(signals.handle(signal, at: time, noSpeaks: answersDirectly), at: time)
   }
 
   /// Time passing: gives the answer once it has waited long enough. Nothing else moves.
@@ -189,8 +162,6 @@ public struct GestureSelection: Sendable {
       switch effect {
       case let .arm(signal):
         let direct = answersDirectly
-        // A second blink turns a waiting yes into a no: the yes was not meant.
-        if direct, signal == .no, pending == targets.yes { rejectedYes = true }
         let target = direct ? (signal == .yes ? targets.yes : targets.no) : offered
         // `order` never offers the no reply; this keeps a yes from ever saying it.
         guard let target, direct || target != targets.no else {

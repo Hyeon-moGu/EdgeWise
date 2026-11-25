@@ -41,9 +41,8 @@ struct AccessView: View {
 
         if access.method.usesFace {
           Section {
-            SignalPractice(method: access.method, reading: faceSwitch.shown,
-                           faceVisible: faceSwitch.faceVisible,
-                           recognised: access.lastRecognised, feedback: access.feedback)
+            SignalPractice(reading: faceSwitch.shown, faceVisible: faceSwitch.faceVisible,
+                           recognised: access.lastRecognised)
           } header: {
             Text("Try it")
           } footer: {
@@ -51,23 +50,7 @@ struct AccessView: View {
           }
         }
 
-        if access.method == .nodShake, Self.offersPointing {
-          Section {
-            Button(access.pointingReady ? "Set up pointing again" : "Set up pointing") {
-              access.startCalibration()
-              dismiss()
-            }
-            if access.pointingReady {
-              Button("Turn off pointing", role: .destructive) { access.turnOffPointing() }
-            }
-          } header: {
-            Text("Point at a reply")
-          } footer: {
-            Text(access.pointingReady
-              ? "On: turn your face toward a reply and it lights up; nod to say it. Facing the middle, a nod and a shake answer a yes-or-no question as before."
-              : "Turn your face toward any of the four replies and nod to say it. Set up once: face the top-left reply and nod, then the bottom-right one and nod.")
-          }
-
+        if access.method == .nodShake {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text(movementLabel)
@@ -173,12 +156,9 @@ struct AccessView: View {
     }
   }
 
-  /// Pointing at a reply with the face is not offered: it clashed with nodding on a device.
-  private static let offersPointing = false
-
-  /// The two face signals need the face-tracking camera; without it only the tap is offered.
+  /// Nodding needs the face-tracking camera; without it only the tap is offered.
   private var availableMethods: [ScanAccess.Method] {
-    FaceSwitch.isSupported ? ScanAccess.Method.offered : [.tapScan]
+    FaceSwitch.isSupported ? ScanAccess.Method.allCases : [.tapScan]
   }
 
   private var methodFooter: String {
@@ -203,26 +183,16 @@ struct AccessView: View {
 /// Shows what the camera sees and which signal was just recognised, so the user (or whoever
 /// sets the app up) can find a movement that works before relying on it in a conversation.
 private struct SignalPractice: View {
-  let method: ScanAccess.Method
   let reading: FaceReading?
   let faceVisible: Bool
   let recognised: ScanAccess.Recognised?
-  /// A blink being held: shown instead, so its length can be learned here.
-  let feedback: ScanAccess.Feedback?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if feedback == .keepClosed || feedback == .openNow {
-        Label(feedback == .openNow ? "Now open your eyes" : "Keep your eyes closed…",
-              systemImage: feedback == .openNow ? "eye.fill" : "eye.slash.fill")
-          .font(.title3.weight(.semibold))
-          .foregroundStyle(feedback == .openNow ? Theme.tint(for: .yes) : Theme.scan)
-      } else {
-        Label(recognisedText, systemImage: recognisedSymbol)
-          .font(.title3.weight(.semibold))
-          .foregroundStyle(isFresh ? recognisedTint : Color.secondary)
-          .animation(.easeOut(duration: 0.2), value: isFresh)
-      }
+      Label(recognisedText, systemImage: recognisedSymbol)
+        .font(.title3.weight(.semibold))
+        .foregroundStyle(isFresh ? recognisedTint : Color.secondary)
+        .animation(.easeOut(duration: 0.2), value: isFresh)
 
       Label(readout, systemImage: faceVisible ? "face.smiling" : "exclamationmark.triangle.fill")
         .font(.subheadline.monospacedDigit())
@@ -239,28 +209,23 @@ private struct SignalPractice: View {
   }
 
   private var recognisedText: String {
-    guard isFresh, let recognised else {
-      return method == .nodShake ? "Nod or shake your head"
-        : "Close both eyes until it says to open them"
-    }
-    switch recognised.input {
+    guard isFresh, let recognised else { return "Nod or shake your head" }
+    switch recognised.signal {
     case .yes: return "Nod seen: yes"
     case .no: return "Shake seen: no"
-    case .blink: return "Blink seen"
     }
   }
 
   private var recognisedSymbol: String {
     guard isFresh, let recognised else { return "dot.viewfinder" }
-    switch recognised.input {
+    switch recognised.signal {
     case .yes: return "hand.thumbsup.fill"
     case .no: return "hand.thumbsdown.fill"
-    case .blink: return "eye.fill"
     }
   }
 
   private var recognisedTint: Color {
-    switch recognised?.input {
+    switch recognised?.signal {
     case .no: return Theme.tint(for: .no)
     default: return Theme.tint(for: .yes)
     }
@@ -270,12 +235,7 @@ private struct SignalPractice: View {
     guard faceVisible, let reading, reading.tracked else {
       return "No face in view. Face the front camera."
     }
-    switch method {
-    case .nodShake:
-      // Degrees meant nothing to the person trying it; the signal it sees is shown above.
-      return "Face in view. Nod or shake to try it."
-    case .blinks, .tapScan:
-      return String(format: "Eyes %.0f%% closed", reading.eyesClosed * 100)
-    }
+    // Degrees meant nothing to the person trying it; the signal it sees is shown above.
+    return "Face in view. Nod or shake to try it."
   }
 }

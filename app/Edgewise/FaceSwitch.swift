@@ -9,15 +9,13 @@ struct FaceReading: Equatable {
   let pitch: Double
   /// Head angle left and right, in radians, continuous.
   let yaw: Double
-  /// 0 is open and 1 is closed: the less closed of the two eyes.
-  let eyesClosed: Double
   /// False when no face is in view; the other values mean nothing then.
   let tracked: Bool
 }
 
-/// Reads head angles and eye closure from the front TrueDepth camera, about 60 times a
-/// second. What they mean (a nod, a shake, a deliberate blink) is decided by the recognisers
-/// in EdgewiseCore, which are tested without a camera.
+/// Reads head angles from the front TrueDepth camera, about 60 times a second. What they
+/// mean (a nod, a shake) is decided by the recognisers in EdgewiseCore, which are tested
+/// without a camera.
 ///
 /// Uses ARKit face tracking. Frames are analysed on the device and never stored or sent
 /// anywhere; only the few numbers in `FaceReading` leave this class.
@@ -94,17 +92,13 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
     // Only numbers are taken from the frame; the frame itself is not kept.
     let time = frame.timestamp
     var forward: SIMD3<Double>?
-    var eyesClosed = 0.0
     if let face = frame.anchors.lazy.compactMap({ $0 as? ARFaceAnchor }).first, face.isTracked {
       // The face's own z axis points out of the face, towards whoever it is looking at.
       let axis = face.transform.columns.2
       forward = SIMD3<Double>(Double(axis.x), Double(axis.y), Double(axis.z))
-      let shapes = face.blendShapes
-      eyesClosed = min(shapes[.eyeBlinkLeft]?.doubleValue ?? 0,
-                       shapes[.eyeBlinkRight]?.doubleValue ?? 0)
     }
     MainActor.assumeIsolated {
-      self.deliver(time: time, forward: forward, eyesClosed: eyesClosed)
+      self.deliver(time: time, forward: forward)
     }
   }
 
@@ -135,17 +129,16 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
     }
   }
 
-  private func deliver(time: TimeInterval, forward: SIMD3<Double>?, eyesClosed: Double) {
+  private func deliver(time: TimeInterval, forward: SIMD3<Double>?) {
     guard state == .running else { return }
     let reading: FaceReading
     if let forward {
       reading = FaceReading(time: time,
                             pitch: asin(max(-1, min(1, forward.y))),
-                            yaw: yaw.add(atan2(forward.x, forward.z)),
-                            eyesClosed: eyesClosed, tracked: true)
+                            yaw: yaw.add(atan2(forward.x, forward.z)), tracked: true)
     } else {
       yaw.reset()
-      reading = FaceReading(time: time, pitch: 0, yaw: 0, eyesClosed: 0, tracked: false)
+      reading = FaceReading(time: time, pitch: 0, yaw: 0, tracked: false)
     }
     if reading.tracked { retries = 0 }
     #if DEBUG
@@ -165,7 +158,7 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
   /// Records every face reading to a CSV file when the app is launched with `-recordface`,
   /// so real movements can be replayed through the recognisers in EdgewiseCore on a Mac and
   /// the thresholds set from data instead of by feel. Debug builds only; the file holds
-  /// angles and eye closure, never an image.
+  /// angles, never an image.
   private struct FaceRecorder {
     private let url: URL?
     private var lines: [String] = []
@@ -177,15 +170,15 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
       }
       let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       let file = folder.appendingPathComponent("face-\(Int(Date().timeIntervalSince1970)).csv")
-      try? "time,pitch,yaw,eyesClosed,tracked\n".write(to: file, atomically: true, encoding: .utf8)
+      try? "time,pitch,yaw,tracked\n".write(to: file, atomically: true, encoding: .utf8)
       url = file
       print("[FaceRecorder] recording to \(file.lastPathComponent)")
     }
 
     mutating func add(_ reading: FaceReading) {
       guard url != nil else { return }
-      lines.append(String(format: "%.4f,%.5f,%.5f,%.3f,%d", reading.time, reading.pitch,
-                          reading.yaw, reading.eyesClosed, reading.tracked ? 1 : 0))
+      lines.append(String(format: "%.4f,%.5f,%.5f,%d", reading.time, reading.pitch,
+                          reading.yaw, reading.tracked ? 1 : 0))
       if lines.count >= 120 { flush() }
     }
 

@@ -57,9 +57,7 @@ struct EdgewiseApp: App {
             if ProcessInfo.processInfo.arguments.contains("-partnerscript") {
               await model.engine.prepare()
               await AppConfig.shared.refresh()
-              await model.runPartnerScript(blinks: arguments.contains("-blinks"),
-                                           gaze: arguments.contains("-gaze"),
-                                           point: arguments.contains("-point"))
+              await model.runPartnerScript()
               return
             }
             if arguments.contains("-questionback") {

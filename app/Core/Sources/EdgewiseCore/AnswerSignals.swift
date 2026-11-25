@@ -2,22 +2,15 @@ import Foundation
 
 /// What a yes or a no does once it has been recognised, and how it can be taken back.
 ///
-/// The user answers with two signals: yes and no (a nod and a shake, or one deliberate blink
-/// and two). Nothing is spoken the moment a signal is seen: the reply it points at is shown
-/// as "about to be said" for a moment first, and during that moment the signal can be taken
-/// back. A wrong sentence said aloud is worse than a slow one, and a nod can be an accident:
-/// people nod along while they listen.
-///
-/// With blinks there is only one kind of movement, so the count is the meaning: one blink
-/// arms yes, a second turns it into no, a third takes it back.
+/// The user answers with two signals: yes and no (a nod and a shake). Nothing is spoken the
+/// moment a signal is seen: the reply it points at is shown as "about to be said" for a
+/// moment first, and during that moment the signal can be taken back. A wrong sentence said
+/// aloud is worse than a slow one, and a nod can be an accident: people nod along while they
+/// listen.
 public struct AnswerSignals: Equatable, Sendable {
+  /// What was recognised: a nod (yes) or a shake (no).
   public enum Signal: Equatable, Sendable {
     case yes, no
-  }
-
-  /// What was recognised: a nod (yes), a shake (no), or one deliberate blink.
-  public enum Input: Equatable, Sendable {
-    case yes, no, blink
   }
 
   public enum Effect: Equatable, Sendable {
@@ -53,24 +46,19 @@ public struct AnswerSignals: Equatable, Sendable {
   ///   yes-or-no question, so no speaks the "no" reply) and must therefore wait and be
   ///   cancellable; false when no only means "show me the next one", which is harmless and
   ///   happens at once.
-  public mutating func handle(_ input: Input, at time: TimeInterval, noSpeaks: Bool) -> [Effect] {
-    switch (input, pending) {
-    case (.yes, nil), (.blink, nil):
+  public mutating func handle(_ signal: Signal, at time: TimeInterval, noSpeaks: Bool) -> [Effect] {
+    switch (signal, pending) {
+    case (.yes, nil):
       return arm(.yes, at: time)
     case (.yes, .yes?), (.no, .no?):
       // The same signal again (a nod is often several bobs): still waiting.
       return []
-    case (.yes, .no?), (.no, .yes?), (.blink, .no?):
-      // The opposite signal, or a third blink, takes it back.
+    case (.yes, .no?), (.no, .yes?):
+      // The opposite signal takes it back.
       pending = nil
       return [.cancel]
     case (.no, nil):
       return noSpeaks ? arm(.no, at: time) : [.commit(.no)]
-    case (.blink, .yes?):
-      // A second blink: the answer is no.
-      if noSpeaks { return arm(.no, at: time) }
-      pending = nil
-      return [.cancel, .commit(.no)]
     }
   }
 

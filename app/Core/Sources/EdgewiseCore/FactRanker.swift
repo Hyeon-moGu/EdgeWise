@@ -4,8 +4,8 @@ import NaturalLanguage
 /// Picks the few remembered facts that relate to what was just said, so prompts stay short
 /// and unrelated facts are not dragged into replies. Runs entirely on the device.
 ///
-/// A fact is used only if it shares a meaningful word with the remark ("Emily", "coffee") or
-/// belongs to the same everyday topic (a question about medicine and a fact about a pill
+/// A fact is used only if it shares a meaningful word with the remark ("Emily", "coffee", in
+/// any form of the word: see `sameWord`) or belongs to the same everyday topic (a question about medicine and a fact about a pill
 /// schedule). Apple's sentence embedding only orders the facts that qualify: measured on its
 /// own it pulled a medication fact into "How was your day?" and missed it for "Did you take
 /// your medicine?".
@@ -24,10 +24,11 @@ public enum FactRanker {
   public static func scores(for remark: String, in facts: [MemoryFact]) -> [Score] {
     let trimmed = remark.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return [] }
-    let remarkStems = stems(trimmed)
+    let remarkWords = wordForms(trimmed)
     let remarkTopics = topics(trimmed)
     return facts.compactMap { fact -> Score? in
-      let sharesWord = !remarkStems.isDisjoint(with: stems(fact.text))
+      let factWords = wordForms(fact.text)
+      let sharesWord = remarkWords.contains { word in factWords.contains { sameWord(word, $0) } }
       let sharesTopic = !remarkTopics.isDisjoint(with: topics(fact.text))
       guard sharesWord || sharesTopic else { return nil }
       let distance = embedding?.distance(between: trimmed, and: fact.text,
@@ -58,20 +59,96 @@ public enum FactRanker {
 
   // MARK: - Words
 
-  /// Meaningful words reduced to a short stem, so "game" matches "games" and "teach" matches
-  /// "teacher".
-  static func stems(_ text: String) -> Set<String> {
-    Set(words(text).filter { !stopWords.contains($0) }.map(stem))
+  /// A meaningful word as it was said and in its dictionary form: "grew" and "grow",
+  /// "children" and "child".
+  struct WordForm: Equatable {
+    let word: String
+    let lemma: String
+  }
+
+  /// The meaningful words of a text. The dictionary form comes from Apple's lemmatizer, which
+  /// reads the word in its sentence ("Wears hearing aids." gives "hear", "Grew up in Ohio."
+  /// gives "grow"); a word it does not know (a drug's name, a surname) stands for itself.
+  static func wordForms(_ text: String) -> [WordForm] {
+    if let known = cache.value(for: text) { return known }
+    var forms: [WordForm] = []
+    let tagger = NLTagger(tagSchemes: [.lemma])
+    tagger.string = text
+    tagger.setLanguage(.english, range: text.startIndex ..< text.endIndex)
+    tagger.enumerateTags(in: text.startIndex ..< text.endIndex, unit: .word, scheme: .lemma,
+                         options: [.omitPunctuation, .omitWhitespace]) { tag, range in
+      let word = text[range].lowercased()
+      // The same split as `words`: "don't" is "don" and "t" there, and neither counts.
+      guard word.count >= 3, word.allSatisfy({ $0.isLetter || $0.isNumber }),
+            !stopWords.contains(word) else { return true }
+      let lemma = tag?.rawValue.lowercased() ?? word
+      if !stopWords.contains(lemma) { forms.append(WordForm(word: word, lemma: lemma)) }
+      return true
+    }
+    cache.store(forms, for: text)
+    return forms
+  }
+
+  /// True when two words are forms of one word: the same dictionary form ("grew" and "grow",
+  /// "watches" and "watching"), one made from the other with a plain ending ("teach" and
+  /// "teacher", "garden" and "gardening"), or the same first six letters ("allergic" and
+  /// "allergies", "retired" and "retirement").
+  ///
+  /// Until 2026-11-25 two words matched when their first four letters did. A profile written
+  /// to test that sent "Wears hearing aids." with "Did you take your heart pill?" and "Worked
+  /// as an electrician." with "Did you see the news about the election?", and "Where did you
+  /// grow up?" missed "Grew up in Ohio on a farm.". The ending has to be one of a short list
+  /// because "hear" is also how "heart" starts, and "pain" how "paint" does.
+  static func sameWord(_ first: WordForm, _ second: WordForm) -> Bool {
+    if first.lemma == second.lemma { return true }
+    for a in [first.word, first.lemma] {
+      for b in [second.word, second.lemma] {
+        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
+        if short.count >= 6, short.prefix(6) == long.prefix(6) { return true }
+        guard short.count >= 4, long.hasPrefix(short) else { continue }
+        let ending = String(long.dropFirst(short.count))
+        if endings.contains(ending) || (short.hasSuffix("e") && ["r", "rs"].contains(ending)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  /// The same test for two words on their own, without a sentence to read them in.
+  public static func sameWord(_ first: String, _ second: String) -> Bool {
+    sameWord(WordForm(word: first.lowercased(), lemma: first.lowercased()),
+             WordForm(word: second.lowercased(), lemma: second.lowercased()))
+  }
+
+  /// What turns a word into another form of itself: "games", "teacher", "gardening".
+  private static let endings: Set<String> = [
+    "s", "es", "ed", "ing", "ings", "er", "ers", "or", "ors", "ful", "ment", "ments",
+  ]
+
+  /// The words of the facts are read again with every remark; reading them once is enough.
+  private static let cache = FormCache()
+
+  private final class FormCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var forms: [String: [WordForm]] = [:]
+
+    func value(for text: String) -> [WordForm]? {
+      lock.withLock { forms[text] }
+    }
+
+    func store(_ value: [WordForm], for text: String) {
+      lock.withLock {
+        if forms.count > 500 { forms.removeAll() }
+        forms[text] = value
+      }
+    }
   }
 
   private static func words(_ text: String) -> [String] {
     text.lowercased()
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
       .filter { $0.count >= 3 }
-  }
-
-  private static func stem(_ word: String) -> String {
-    word.count > 4 ? String(word.prefix(4)) : word
   }
 
   /// Words that say nothing about what a remark is about, so sharing one connects nothing.
@@ -148,13 +225,13 @@ public enum FactRanker {
     guard entry.count <= 4 else { return word.hasPrefix(entry) }
     guard word.hasPrefix(entry) || (entry.hasSuffix("e") && word.hasPrefix(entry.dropLast()))
     else { return false }
-    if endings.contains(String(word.dropFirst(entry.count))) { return true }
+    if topicEndings.contains(String(word.dropFirst(entry.count))) { return true }
     // "hike" -> "hiking", "dose" -> "dosed".
     return entry.hasSuffix("e")
       && ["ed", "ing"].contains(String(word.dropFirst(entry.count - 1)))
   }
 
-  private static let endings: Set<String> = ["", "s", "es", "ed", "ing", "ings", "ful"]
+  private static let topicEndings: Set<String> = ["", "s", "es", "ed", "ing", "ings", "ful"]
 
   private static let dosing = ["a day", "daily", "every morning", "every night", "per day"]
 

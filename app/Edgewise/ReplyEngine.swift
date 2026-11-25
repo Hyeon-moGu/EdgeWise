@@ -390,10 +390,11 @@ final class ReplyEngine: @unchecked Sendable {
     guard cloudAllowed else { throw EngineError.cloudOff }
     let start = ContinuousClock.now
     var lines: [String] = []
-    if !history.isEmpty {
+    if history.contains(where: { !$0.staysOnDevice }) {
       lines.append("Conversation so far:")
-      lines.append(contentsOf: history.suffix(DraftPrompt.cloudHistoryLines)
-        .map(DraftPrompt.promptLine))
+      // Like every request to the cloud, without the lines that stay on the device.
+      lines.append(contentsOf: history.filter { !$0.staysOnDevice }
+        .suffix(DraftPrompt.cloudHistoryLines).map(DraftPrompt.promptLine))
       lines.append("")
     }
     lines.append("""

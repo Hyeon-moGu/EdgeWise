@@ -2,17 +2,17 @@ import Foundation
 
 /// Face readings recorded on a device (debug builds launched with `-recordface`), so real
 /// movements can be run through the recognisers on a Mac. One line per reading:
-/// `time,pitch,yaw,eyesClosed,tracked`, angles in radians, tracked as 1 or 0.
+/// `time,pitch,yaw,tracked`, angles in radians, tracked as 1 or 0. Recordings made before
+/// 2026-11-25 have a fifth column before the last; it is skipped.
 public enum FaceRecording {
   public static func parse(_ text: String) -> [FaceSample] {
     text.split(whereSeparator: \.isNewline).compactMap { line in
       let fields = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-      guard fields.count >= 5, let time = Double(fields[0]), let pitch = Double(fields[1]),
-            let yaw = Double(fields[2]), let closed = Double(fields[3]) else {
+      guard fields.count >= 4, let time = Double(fields[0]), let pitch = Double(fields[1]),
+            let yaw = Double(fields[2]), let tracked = fields.last else {
         return nil  // the header, or a line cut short when recording stopped
       }
-      return FaceSample(time: time, pitch: pitch, yaw: yaw, eyesClosed: closed,
-                        tracked: fields[4] == "1")
+      return FaceSample(time: time, pitch: pitch, yaw: yaw, tracked: tracked == "1")
     }
   }
 
@@ -61,19 +61,5 @@ public enum FaceRecording {
       }
     }
     return found
-  }
-
-  /// When deliberate blinks were recognised, in seconds from the start.
-  public static func blinks(in samples: [FaceSample]) -> [Double] {
-    guard let start = samples.first?.time else { return [] }
-    var recognizer = BlinkRecognizer()
-    return samples.compactMap { sample in
-      guard sample.tracked else {
-        recognizer.reset()
-        return nil
-      }
-      return recognizer.add(time: sample.time, closed: sample.eyesClosed)
-        ? sample.time - start : nil
-    }
   }
 }

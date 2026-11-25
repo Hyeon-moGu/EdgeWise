@@ -34,10 +34,9 @@ struct Motion {
     move(pitch: rest, over: seconds)
   }
 
-  /// The same movement as face readings, eyes open.
+  /// The same movement as face readings.
   var faceSamples: [FaceSample] {
-    samples.map { FaceSample(time: $0.time, pitch: $0.pitch, yaw: $0.yaw, eyesClosed: 0.05,
-                             tracked: true) }
+    samples.map { FaceSample(time: $0.time, pitch: $0.pitch, yaw: $0.yaw, tracked: true) }
   }
 
   mutating func shake(by degrees: Double = 15, half seconds: Double = 0.18) {

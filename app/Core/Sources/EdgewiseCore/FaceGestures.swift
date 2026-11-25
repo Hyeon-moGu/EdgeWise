@@ -1,7 +1,7 @@
 import Foundation
 
-// Recognising a nod, a shake and a deliberate blink from numbers a face tracker reports many
-// times a second. Everything here is plain arithmetic on (time, angle) samples, so it can be
+// Recognising a nod and a shake from the numbers a face tracker reports many times a
+// second. Everything here is plain arithmetic on (time, angle) samples, so it can be
 // tested on a Mac with made-up movements and needs no camera.
 
 /// Finds an "excursion" on one axis: the value leaves where it was resting, and comes back
@@ -236,8 +236,6 @@ public struct HeadGestureRecognizer: Sendable {
   private var yawSwings: [SwingTracker.Swing] = []
   private var nodQuietUntil: TimeInterval = 0
   private var shakeQuietUntil: TimeInterval = 0
-  /// When the gesture last reported began: for a nod, the start of its swing down.
-  public private(set) var lastGestureStart: TimeInterval = 0
   /// Recent angles on both axes, to check what the other axis did during a movement.
   private var recent: [Reading] = []
 
@@ -291,7 +289,6 @@ public struct HeadGestureRecognizer: Sendable {
       let candidates = yawSwings + [newest]
       if time >= shakeQuietUntil, isShake(candidates) {
         shakeQuietUntil = time + max(quietTime, longestShakeSwing)
-        lastGestureStart = candidates.suffix(3).first?.start ?? time
         yawSwings = []
         found = .shake
       } else {
@@ -301,7 +298,6 @@ public struct HeadGestureRecognizer: Sendable {
     if let second = pitchSwing {
       if found == nil, let first = lastPitchSwing, time >= nodQuietUntil, isNod(first, second) {
         nodQuietUntil = time + quietTime
-        lastGestureStart = first.start
         lastPitchSwing = nil
         found = .nod
       } else {
@@ -375,47 +371,6 @@ public struct HeadGestureRecognizer: Sendable {
     let values = recent.filter { $0.time >= start && $0.time <= end }.map { $0[keyPath: axis] }
     guard let low = values.min(), let high = values.max() else { return 0 }
     return high - low
-  }
-}
-
-/// Recognises a deliberate blink: both eyes closed for longer than a natural blink (0.1 to
-/// 0.4 seconds) but not for so long that the eyes are simply resting. It is reported when the
-/// eyes open again, so the user sees what it did.
-public struct BlinkRecognizer: Sendable {
-  /// 0 is open and 1 is closed; at or above this the eyes count as closed.
-  public var closedLevel = 0.7
-  /// Must drop below this to count as open again, so a flutter is not two blinks.
-  public var openLevel = 0.4
-  /// Measured on a device: natural blinks stayed under about 0.25 s; deliberate ones, made
-  /// without any guidance, lasted 0.27 to 0.55 s. The screen says when the eyes have been
-  /// closed long enough, so this need not be generous.
-  public var shortest: TimeInterval = 0.35
-  public var longest: TimeInterval = 1.5
-
-  private var closedSince: TimeInterval?
-
-  public init() {}
-
-  public mutating func reset() {
-    closedSince = nil
-  }
-
-  /// How long the eyes have been closed, or nil while they are open.
-  public func closedFor(at time: TimeInterval) -> TimeInterval? {
-    closedSince.map { time - $0 }
-  }
-
-  /// Feeds how closed the eyes are (the less closed of the two). True when a deliberate
-  /// blink has just ended.
-  public mutating func add(time: TimeInterval, closed: Double) -> Bool {
-    if let since = closedSince {
-      guard closed < openLevel else { return false }
-      closedSince = nil
-      let held = time - since
-      return held >= shortest && held <= longest
-    }
-    if closed >= closedLevel { closedSince = time }
-    return false
   }
 }
 

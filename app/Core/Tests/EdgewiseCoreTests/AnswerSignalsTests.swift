@@ -49,37 +49,6 @@ final class AnswerSignalsTests: XCTestCase {
     XCTAssertEqual(signals.tick(at: 11.2), .commit(.no))
   }
 
-  // MARK: - Blinks
-
-  func testOneBlinkIsYes() {
-    var signals = AnswerSignals(confirmDelay: 1.2)
-    XCTAssertEqual(signals.handle(.blink, at: 10, noSpeaks: true), [.arm(.yes)])
-    XCTAssertEqual(signals.tick(at: 11.2), .commit(.yes))
-  }
-
-  func testTwoBlinksAreNoAndTheWaitStartsFromTheSecond() {
-    var signals = AnswerSignals(confirmDelay: 1.2)
-    _ = signals.handle(.blink, at: 10, noSpeaks: true)
-    XCTAssertEqual(signals.handle(.blink, at: 10.8, noSpeaks: true), [.arm(.no)])
-    XCTAssertNil(signals.tick(at: 11.3))
-    XCTAssertEqual(signals.tick(at: 12.0), .commit(.no))
-  }
-
-  func testThreeBlinksTakeItBack() {
-    var signals = AnswerSignals()
-    _ = signals.handle(.blink, at: 10, noSpeaks: true)
-    _ = signals.handle(.blink, at: 10.8, noSpeaks: true)
-    XCTAssertEqual(signals.handle(.blink, at: 11.6, noSpeaks: true), [.cancel])
-    XCTAssertNil(signals.tick(at: 14))
-  }
-
-  func testTwoBlinksMoveToTheNextReplyWhenNoSaysNothing() {
-    var signals = AnswerSignals()
-    _ = signals.handle(.blink, at: 10, noSpeaks: false)
-    XCTAssertEqual(signals.handle(.blink, at: 10.8, noSpeaks: false), [.cancel, .commit(.no)])
-    XCTAssertNil(signals.tick(at: 14))
-  }
-
   func testAnAnswerFoundLongOverdueIsDroppedNotSaid() {
     // The camera stopped delivering frames while a yes was waiting; it comes back much later.
     var signals = AnswerSignals(confirmDelay: 1.2)

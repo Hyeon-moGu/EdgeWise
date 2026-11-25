@@ -4,15 +4,27 @@ import XCTest
 final class FaceRecordingTests: XCTestCase {
   func testALineBecomesAReadingAndTheHeaderIsSkipped() {
     let text = """
-    time,pitch,yaw,eyesClosed,tracked
-    100.0000,0.10000,-0.05000,0.120,1
-    100.0167,0.00000,0.00000,0.000,0
+    time,pitch,yaw,tracked
+    100.0000,0.10000,-0.05000,1
+    100.0167,0.00000,0.00000,0
     100.03
     """
     let samples = FaceRecording.parse(text)
     XCTAssertEqual(samples, [
-      FaceSample(time: 100, pitch: 0.1, yaw: -0.05, eyesClosed: 0.12, tracked: true),
-      FaceSample(time: 100.0167, pitch: 0, yaw: 0, eyesClosed: 0, tracked: false),
+      FaceSample(time: 100, pitch: 0.1, yaw: -0.05, tracked: true),
+      FaceSample(time: 100.0167, pitch: 0, yaw: 0, tracked: false),
+    ])
+  }
+
+  func testAnOlderRecordingWithAFifthColumnStillReads() {
+    let text = """
+    time,pitch,yaw,eyesClosed,tracked
+    100.0000,0.10000,-0.05000,0.120,1
+    100.0167,0.00000,0.00000,0.000,0
+    """
+    XCTAssertEqual(FaceRecording.parse(text), [
+      FaceSample(time: 100, pitch: 0.1, yaw: -0.05, tracked: true),
+      FaceSample(time: 100.0167, pitch: 0, yaw: 0, tracked: false),
     ])
   }
 
@@ -24,8 +36,8 @@ final class FaceRecordingTests: XCTestCase {
     motion.hold(1)
     motion.shake()
     motion.hold(1)
-    let text = "time,pitch,yaw,eyesClosed,tracked\n" + motion.faceSamples.map {
-      String(format: "%.4f,%.5f,%.5f,%.3f,1", $0.time, $0.pitch, $0.yaw, $0.eyesClosed)
+    let text = "time,pitch,yaw,tracked\n" + motion.faceSamples.map {
+      String(format: "%.4f,%.5f,%.5f,1", $0.time, $0.pitch, $0.yaw)
     }.joined(separator: "\n")
     let samples = FaceRecording.parse(text)
     XCTAssertEqual(samples.count, motion.samples.count)
@@ -67,10 +79,6 @@ final class RecordedFaceTests: XCTestCase {
                    found.count - nods, line.joined(separator: ", ")))
     }
 
-    let blinks = FaceRecording.blinks(in: samples)
-    print("[replay] deliberate blinks: \(blinks.count)  "
-      + blinks.map { String(format: "%.1fs", $0) }.joined(separator: ", "))
-
     // The whole path, as if a yes-or-no question were on screen the whole time, and then as
     // if some other remark were: one reply offered at a time, then "None of these".
     let start = samples.first?.time ?? 0
@@ -82,7 +90,7 @@ final class RecordedFaceTests: XCTestCase {
     ]
     for (name, targets) in screens {
       print("[replay] as \(name):")
-      var processor = FaceSignalProcessor(method: .nodShake, confirmDelay: 1.6)
+      var processor = FaceSignalProcessor(confirmDelay: 1.6)
       processor.setTargets(targets)
       for sample in samples {
         for event in processor.process(sample, open: true).events {

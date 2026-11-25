@@ -53,8 +53,8 @@ public enum RouteReason: String, Sendable, Equatable, CaseIterable {
 /// they mean: "Different replies", or a hint typed in their own words. It is the fallback when
 /// the device has no model or cannot answer. Measured on an M1 iPad (2026-11-25): on-device
 /// drafts took a median 1.2 s in an evaluation with nothing else running (1.7 s in live use,
-/// with listening and the camera on); cloud drafts took a median 1.6 s when they came, and
-/// 6 of 45 did not come within the time limit. So the cloud is not used to race the device.
+/// with listening and the camera on); cloud drafts took a median 1.6 s. The device is as fast
+/// and sees everything, so the cloud is not used to race it.
 public struct RoutePlan: Equatable, Sendable {
   public enum Step: Equatable, Sendable {
     /// The on-device model alone. The request may carry everything relevant.

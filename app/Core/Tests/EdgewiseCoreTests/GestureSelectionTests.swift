@@ -340,36 +340,4 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.handle(.yes, at: 5), [])
     XCTAssertEqual(selection.handle(.no, at: 6), [])
   }
-
-  // MARK: - Blinks
-
-  func testOneBlinkIsYesAndTwoAreNo() {
-    var selection = yesNoQuestion()
-    XCTAssertEqual(selection.handle(.blink, at: 5), [.armed("tile-0")])
-    XCTAssertEqual(selection.tick(at: 6.3), [.select("tile-0")])
-
-    var second = yesNoQuestion()
-    _ = second.handle(.blink, at: 5)
-    XCTAssertEqual(second.handle(.blink, at: 5.8), [.armed("tile-1")])
-    XCTAssertEqual(second.tick(at: 6.3), [])
-    XCTAssertEqual(second.tick(at: 7.1), [.select("tile-1")])
-  }
-
-  func testThreeBlinksMeanNeitherAndMoveOn() {
-    var selection = yesNoQuestion()
-    _ = selection.handle(.blink, at: 5)
-    _ = selection.handle(.blink, at: 5.8)
-    XCTAssertEqual(selection.handle(.blink, at: 6.6), [.cancelled, .offered("tile-2")])
-    // From here one blink says the offered reply and two show the next.
-    XCTAssertEqual(selection.handle(.blink, at: 8), [.armed("tile-2")])
-    XCTAssertEqual(selection.handle(.blink, at: 8.7), [.cancelled, .offered("tile-3")])
-  }
-
-  func testWithNoRepliesABlinkOffersTheWayOut() {
-    // Blinks have no separate "no", so the first blink only shows what is on offer.
-    var selection = GestureSelection(confirmDelay: 1.2)
-    selection.setTargets(.init(ids: [wayOut], replyCount: 0, immediate: [wayOut]), at: 0)
-    XCTAssertEqual(selection.handle(.blink, at: 5), [.offered(wayOut)])
-    XCTAssertNil(selection.pending)
-  }
 }

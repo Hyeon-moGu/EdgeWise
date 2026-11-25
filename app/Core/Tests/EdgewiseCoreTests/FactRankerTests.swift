@@ -161,4 +161,53 @@ final class FactRankerTests: XCTestCase {
     XCTAssertTrue(FactRanker.relevant(to: "How's your back today?", in: profile + [back])
       .contains(back))
   }
+
+  // MARK: - A profile and remarks no rule was written against
+
+  private let other: [MemoryFact] = [
+    "Has a daughter named Rachel who lives in Denver.", "Worked as an electrician for thirty years.",
+    "Takes metoprolol every morning.", "Is allergic to penicillin.", "Roots for the Chicago Cubs.",
+    "Has a golden retriever named Biscuit.", "Prefers oatmeal with brown sugar.", "Plays the guitar.",
+    "Grew up in Ohio on a farm.", "Wears hearing aids.", "Does not eat pork.", "Wife is named Carol.",
+  ].map { MemoryFact(text: $0, tier: .shareable) }
+
+  private func found(_ remark: String) -> [String] {
+    FactRanker.relevant(to: remark, in: other).map(\.text)
+  }
+
+  func testAWordIsFoundInItsOtherForms() {
+    XCTAssertEqual(found("Where did you grow up?"), ["Grew up in Ohio on a farm."])
+    XCTAssertEqual(found("Can you hear me okay?"), ["Wears hearing aids."])
+    XCTAssertEqual(found("Are you allergic to anything?"), ["Is allergic to penicillin."])
+    XCTAssertEqual(found("Any allergies I should know about?"), ["Is allergic to penicillin."])
+    XCTAssertEqual(found("What kind of work were you in?"), ["Worked as an electrician for thirty years."])
+    XCTAssertEqual(found("Is there anything you don't eat?"), ["Does not eat pork."])
+    XCTAssertEqual(found("Do you play any instruments?"), ["Plays the guitar."])
+  }
+
+  func testWordsThatOnlyStartAlikeAreNotTheSameWord() {
+    // With the first four letters as the test, "heart" met "hearing" and "election" met
+    // "electrician" (2026-11-25).
+    XCTAssertEqual(found("Did you take your heart pill?"), [])
+    XCTAssertEqual(found("Did you see the news about the election?"), [])
+    XCTAssertFalse(FactRanker.sameWord("pain", "paint"))
+    XCTAssertFalse(FactRanker.sameWord("contact", "contract"))
+    XCTAssertFalse(FactRanker.sameWord("interest", "internet"))
+    XCTAssertTrue(FactRanker.sameWord("teach", "teacher"))
+    XCTAssertTrue(FactRanker.sameWord("garden", "gardening"))
+    XCTAssertTrue(FactRanker.sameWord("retired", "retirement"))
+    XCTAssertTrue(FactRanker.sameWord("dance", "dancer"))
+  }
+
+  func testNothingIsSentWithRemarksAboutSomethingElse() {
+    for remark in [
+      "It's raining again.", "I'll be back in ten minutes.", "The parking here is terrible.",
+      "Nice weather today.", "I brought you a blanket.", "Is the light too bright?",
+      "Can you move your fingers for me?", "Shall I close the door?", "What time is it?",
+      "Do you want the TV on?", "How was your night?", "Sorry I'm late.",
+      "Let me fix your pillow.", "Your room has a nice view.", "Are you comfortable?",
+    ] {
+      XCTAssertEqual(found(remark), [], remark)
+    }
+  }
 }
