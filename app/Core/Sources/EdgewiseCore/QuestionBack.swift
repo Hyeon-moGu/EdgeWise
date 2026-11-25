@@ -1,21 +1,17 @@
 import Foundation
 
 /// The question offered after a yes-or-no question was answered with a nod or a shake ("Say
-/// this too?"). It is written once the answer is known. Drafted together with the yes and no
-/// replies, it could not know which one would be said: on the iPad it offered "Is the pain
-/// still there?" after "No, I am not in pain.", and "Did I take it after lunch?" after "Did
-/// you take your medicine this morning?".
+/// this too?").
 ///
-/// The request is small (the question and the answer, nothing remembered) and runs while the
-/// answer is being spoken, so the offer is ready by the time it could be taken.
+/// It is written once the answer is known, so it fits the answer given. The request holds
+/// only the question and the answer, and runs while the answer is being spoken.
 public enum QuestionBack {
   public static let instructions = """
   You help a person who cannot speak keep a conversation going. They answer questions with \
   a nod or a shake of the head. You suggest one short question they could ask next.
   """
 
-  /// The request for one question, with the format restated last: the small on-device model
-  /// keeps a format only when it is the last thing it reads.
+  /// The request for one question, with the format last, where the small model keeps it.
   public static func prompt(remark: String, answer: String) -> String {
     """
     The other person asked: "\(remark)"
@@ -26,9 +22,8 @@ public enum QuestionBack {
     """
   }
 
-  /// The question to offer from what the model wrote, or nil when there is none worth
-  /// offering. Nothing is better than a question that does not fit: the user has already
-  /// answered, and the offer can only be skipped.
+  /// The question to offer from what the model wrote, or nil when none fits; the user has
+  /// already answered, so no offer is better than a wrong one.
   public static func parse(_ raw: String, remark: String, answer: String) -> String? {
     guard let line = raw.components(separatedBy: .newlines)
       .map(cleaned)
@@ -41,10 +36,8 @@ public enum QuestionBack {
        ownOpeners.contains(first) {
       return nil
     }
-    // The small model often loses track of who is who and writes the helper's question:
-    // "How can I help you now?" after "Yes, I am in pain.", "Did you remember to call me?".
-    // A question in the first person is kept only when it asks for something ("Can I have
-    // some water?", "Do I need to take it now?").
+    // The model can write the helper's question ("How can I help you now?"), so a question
+    // in the first person is kept only when it asks for something.
     let firstPerson: Set<String> = ["i", "me", "my", "i'm", "i'll", "i've", "i'd", "mine"]
     if words.contains(where: firstPerson.contains), !asksForSomething(words) { return nil }
     // The other person's question again, as it was or turned round.
@@ -70,8 +63,7 @@ public enum QuestionBack {
     return text.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'* ").union(.whitespaces))
   }
 
-  /// "Can I have …", "Could I get …", "May I …", "Do I need …": the user asking for
-  /// something, the one kind of first-person question that fits the user's side.
+  /// Whether the user asks for something ("Can I have …"), the one fitting first-person question.
   private static func asksForSomething(_ words: [String]) -> Bool {
     guard words.count >= 3, words[1] == "i" else { return false }
     switch words[0] {
@@ -81,9 +73,7 @@ public enum QuestionBack {
     }
   }
 
-  /// Openers of a question about the user's own past or state: "Did I", "Am I", "Was I",
-  /// "Have I". "Do I need to take it now?" and "Can I have some water?" ask something the
-  /// other person can answer, so they are not here.
+  /// Openers of a question about the user's own past or state: "Did I", "Am I".
   private static let ownOpeners: Set<String> = ["did", "am", "was", "have", "had"]
 
   private static func plainWords(_ text: String) -> [String] {

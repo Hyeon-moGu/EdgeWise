@@ -101,7 +101,7 @@ struct MemoryView: View {
       } footer: {
         Text(onDeviceAvailable
           ? "Facts are picked out by the on-device model, only from what you choose to say. Transcripts are never kept. Every new fact starts as device only; you choose which ones the cloud model may see."
-          : "This device has no on-device model, so facts are picked out by the cloud model. They are stored only on this device, and each starts as device only until you allow it.")
+          : "This device has no on-device model, so no facts are learned from conversations. Facts you add here are stored only on this device, and each starts as device only until you allow it.")
       }
 
       factSection("Stays on this device", facts: deviceOnly, moveTitle: "Allow cloud",
@@ -229,7 +229,7 @@ struct MemoryView: View {
   private var cloudFooter: String {
     if !onDeviceAvailable {
       return cloudAllowed
-        ? "This device has no on-device model, so replies are drafted by Google's Gemini model: what is said on both sides and the facts you allowed are sent to it, and so is what you say when facts are picked out of it."
+        ? "This device has no on-device model, so replies are drafted by Google's Gemini model: what is said on both sides and the facts you allowed are sent to it."
         : "Off: nothing is sent to a cloud model. This device has no on-device model, so no replies can be drafted; saved phrases and typing still work."
     }
     return cloudAllowed
@@ -261,7 +261,7 @@ struct MemoryView: View {
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
       } footer: {
-        Text("Every request that carried something from the conversation to a model, since the app was opened. No conversation text is kept in this list, and it is cleared when the app closes.")
+        Text("Where replies, photo descriptions and learned facts ran since the app was opened. No conversation text is kept in this list, and it is cleared when the app closes.")
       }
 
       Section {

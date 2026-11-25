@@ -39,7 +39,7 @@ final class HintExpansionTests: XCTestCase {
     XCTAssertTrue(lines[0].hasSuffix(": \"morning\""))
     // The remark being answered is quoted where the small model attends most.
     XCTAssertTrue(lines[1].contains("\"Do you want to come to the clinic tomorrow?\""))
-    // The on-device model kept the format only when this wording closed the turn.
+    // The on-device model keeps the format best when this wording closes the turn.
     XCTAssertTrue(lines[1].contains(", numbered 1 to 4, one per line"))
     // With nothing to answer, the request still reads.
     XCTAssertTrue(HintExpansion.request(for: "morning", answering: nil)
@@ -64,7 +64,6 @@ final class HintExpansionTests: XCTestCase {
                            "Morning works better for me.", "What time is it?"])
     let kept = HintExpansion.built(on: "morning", from: drafted, complete: true)
     XCTAssertEqual(kept.map(\.text), ["Can we go in the morning?", "Morning works better for me."])
-    // Each keeps the slot the model put it in.
     XCTAssertEqual(kept.map(\.slot), [0, 2])
   }
 
@@ -99,7 +98,7 @@ final class HintExpansionTests: XCTestCase {
   }
 
   func testTheHintGluedInFrontIsRemoved() {
-    // B08, measured: the model put the hint in front as a label.
+    // The hint as a label in front, inside quotes.
     let raw = "1. \"Soup Emily, I like chicken soup.\"\n2. \"Soup Emily, maybe vegetable soup.\""
       + "\n3. \"Soup Emily, I want bean soup.\"\n4. \"Soup Emily, I'll have tomato soup.\""
     let expected = ["I like chicken soup.", "Maybe vegetable soup.", "I want bean soup.",
@@ -117,7 +116,6 @@ final class HintExpansionTests: XCTestCase {
   }
 
   func testAHintGluedInFrontOfAMorningReplyIsRemoved() {
-    // B09, measured.
     let drafted = ["Morning, no, I stay home this morning.", "Morning, I need rest in the morning.",
                    "Morning, I prefer quiet in the morning.",
                    "Morning, I cannot go to the clinic this morning."]
@@ -127,14 +125,14 @@ final class HintExpansionTests: XCTestCase {
   }
 
   func testTheFrontStaysWhenTheRestNoLongerCarriesTheHint() {
-    // B18, measured: without "Morning" these would not say what the user typed.
+    // Without "Morning" these would not say what the user typed.
     let drafted = ["Morning, I can come tomorrow.", "Morning, I might join you.",
                    "Morning, I'll think about it.", "Morning, I'll see if I can."]
     XCTAssertEqual(built("morning", drafted), [drafted, drafted])
   }
 
   func testRepliesWithoutTheHintGluedOnAreUntouched() {
-    // B19: no comma after the hint, or the rest does not carry it.
+    // No comma after the hint, or the rest does not carry it.
     let morning = ["Morning works better for me.", "Can we go in the morning?"]
     XCTAssertEqual(built("morning", morning), [morning, morning])
     XCTAssertEqual(built("tomorrow", ["Tomorrow, I can come."]),

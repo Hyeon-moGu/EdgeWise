@@ -13,7 +13,6 @@ final class FactParserTests: XCTestCase {
   }
 
   func testTagsTheModelInventedAreRemovedAndNotSensitive() {
-    // Seen on the on-device model: "[public] Tom is a brother."
     let facts = FactParser.parse("[public] Tom is a brother.")
     XCTAssertEqual(facts, [.init(text: "Tom is a brother.", sensitive: false)])
   }
@@ -30,7 +29,6 @@ final class FactParserTests: XCTestCase {
   }
 
   func testAFactTheModelMadeUpIsNotGrounded() {
-    // Seen on the on-device model for the same exchange.
     let source = "Do you still like going to the lake house in summer? Yes, I go every July with my brother Tom."
     XCTAssertFalse(FactParser.isGrounded("He has diabetes and takes insulin every day.", in: source))
     XCTAssertFalse(FactParser.isGrounded("Sarah is a nurse and works at the local hospital.", in: source))
@@ -111,7 +109,7 @@ final class FactParserTests: XCTestCase {
   }
 
   func testAFactWrittenAboutTheUserIsKeptWithoutItsSubject() {
-    // Measured (selftest-1123-234629): this line was lost because "user" was never said.
+    // Nobody said "user", so the subject has to go before the fact is checked.
     XCTAssertEqual(kept("[private] The user has a brother named Tom.", partner: lakeHouse,
                         spoken: lakeHouseReply),
                    .init(text: "Has a brother named Tom.", sensitive: true))
@@ -130,7 +128,7 @@ final class FactParserTests: XCTestCase {
   }
 
   func testTheModelsUsualLakeHouseFactsAreStillKept() {
-    // Measured: 8 of 10 self-test runs wrote the first line, one wrote the second.
+    // The two lines the on-device model writes most often for this exchange.
     XCTAssertEqual(kept("[private] Has a brother named Tom.", partner: lakeHouse,
                         spoken: lakeHouseReply),
                    .init(text: "Has a brother named Tom.", sensitive: true))
@@ -213,7 +211,7 @@ final class FactParserTests: XCTestCase {
 
   func testAYesToADidQuestionConfirmsNothing() {
     let medicine = "Did you take your medicine?"
-    let said = "Yes, I took it twice."  // A real tile from selftest-1124-014058.
+    let said = "Yes, I took it twice."
     XCTAssertEqual(FactParser.groundingSource(partner: medicine, spoken: said), said)
     XCTAssertNil(kept("Takes medicine twice.", partner: medicine, spoken: said))
   }
@@ -233,7 +231,6 @@ final class FactParserTests: XCTestCase {
   }
 
   func testWhatHappenedOrIsNeededNowIsNotAFactAboutThePerson() {
-    // Found in review, 2026-11-25; "Has slept well." was stored in three evaluation runs.
     for fact in ["Has slept well.", "Has eaten.", "Has already taken pills.", "Is scared.",
                  "Is ready for bed.", "Is comfortable with the mask on.", "Needs the bathroom.",
                  "Needs more morphine.", "Is worried about the surgery."] {
@@ -265,7 +262,7 @@ final class FactParserTests: XCTestCase {
                    ["Likes fish."])
     XCTAssertEqual(kept("Has diabetes.", partner: "Do you have diabetes?", spoken: "Yes."),
                    ["Has diabetes."])
-    // What the user said in their own words is judged as before.
+    // What the user said in their own words is judged by what they said.
     XCTAssertEqual(kept("Goes outside in the garden every morning.", partner: "What do you do?",
                         spoken: "I go outside in the garden every morning."),
                    ["Goes outside in the garden every morning."])
@@ -453,7 +450,7 @@ final class FactParserTests: XCTestCase {
   }
 
   func testAWeekdayRoutineMustHaveBeenSaidAsOne() {
-    // C09 again: the model must not turn one Friday into every Friday.
+    // The model must not turn one Friday into every Friday.
     let dinner = "Do you want to come to dinner with us on Friday?"
     XCTAssertNil(kept("Is busy on Fridays.", partner: dinner, spoken: "No, I'm busy Friday."))
     XCTAssertNil(kept("Is busy every Friday.", partner: dinner, spoken: "No, I'm busy Friday."))
@@ -502,7 +499,7 @@ final class FactParserTests: XCTestCase {
   }
 
   func testAShortVerbTheUserSaidSupportsItsThirdPerson() {
-    // "use" and "eat" are too short to be stems, so "Uses" and "Eats" found nothing to meet.
+    // "use" and "eat" are too short to serve as stems for "Uses" and "Eats".
     XCTAssertNotNil(kept("[private] Uses a wheelchair.", partner: "How do you get around?",
                          spoken: "I use a wheelchair."))
     XCTAssertNotNil(kept("Eats fish.", partner: "What do you eat?", spoken: "I eat fish."))
@@ -514,7 +511,7 @@ final class FactParserTests: XCTestCase {
   }
 
   func testNotKnowingIsNotAFactAboutTheUser() {
-    // The unsure tile in every self-test log; it is the reply said most often of all.
+    // The unsure tile comes with nearly every remark and is said often.
     let dinner = "What do you want for dinner?"
     for reply in ["I don't know.", "I do not know.", "I don’t know.", "I'm not sure.",
                   "Not sure."] {
@@ -530,7 +527,6 @@ final class FactParserTests: XCTestCase {
   }
 
   func testAWishThatIsDeniedIsStillAWish() {
-    // A real tile from the self-test logs.
     XCTAssertNil(kept("Does not want front seats.",
                       partner: "Great. Do you want me to get tickets near the front?",
                       spoken: "No, I don't want front seats."))

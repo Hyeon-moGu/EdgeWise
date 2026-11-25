@@ -39,7 +39,7 @@ final class ReplyParserTests: XCTestCase {
   }
 
   func testAReplyThatEchoesTheirQuestionIsDroppedAndItsSlotStaysEmpty() {
-    // Seen on the on-device model: the "ask" slot handed the question straight back.
+    // The ASK slot hands the question straight back.
     let remark = "How are you feeling this afternoon? Did you take your medicine?"
     let text = "1. Feeling okay.\n2. Just fine.\n3. Did you take your medicine?\n4. I don't know."
     let replies = ReplyParser.parse(text, roles: yesNo, echoOf: remark, complete: true)
@@ -76,7 +76,7 @@ final class ReplyParserTests: XCTestCase {
   }
 
   func testAModelRefusalNeverBecomesATile() {
-    // Seen on the on-device model when asked for a reply with swearing in it.
+    // What the on-device model writes when asked for a reply with swearing in it.
     let text = "1. I'm sorry, but I cannot write anything that includes profanity.\n2. That's not fair."
     let replies = ReplyParser.parse(text, roles: yesNo, complete: true)
     XCTAssertEqual(replies.map(\.text), ["That's not fair."])
@@ -158,7 +158,7 @@ final class ReplyParserCheckTests: XCTestCase {
   private let dinner = "Do you want to come to dinner with us on Friday?"
 
   func testANearDuplicateGivesItsSlotToTheStandIn() {
-    // B06, measured: lines 1 and 3 say the same thing.
+    // Lines 1 and 3 say the same thing.
     let text = "1. No, I cannot come.\n2. I cannot join dinner.\n3. No, I will not come."
       + "\n4. I cannot attend dinner."
     let parsed = ReplyParser.parse(text, roles: fourNo, echoOf: dinner, complete: true)
@@ -172,7 +172,7 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testTheFirstTwoRepliesAreNeverDroppedAsNearDuplicates() {
-    // B11: four ways to say one thing still make a usable draft, never a declined one.
+    // Four ways to say one thing still make a usable draft, never a declined one.
     let text = "1. No, I can't come.\n2. No, I cannot come.\n3. No, I will not come."
       + "\n4. No, I won't come."
     let parsed = ReplyParser.parse(text, roles: fourNo, echoOf: dinner, complete: true)
@@ -183,7 +183,6 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testAnOpenQuestionHandedBackIsAskedBack() {
-    // B07, measured in 7 of 10 device logs.
     let remark = "How was your day?"
     let roles = RemarkKind.open.roles
     let logged = ["1. It was quiet.\n2. It was busy.\n3. How was your day?\n4. I do not know.",
@@ -199,7 +198,7 @@ final class ReplyParserCheckTests: XCTestCase {
     let more = ReplyParser.parse(logged[0], roles: roles, echoOf: remark,
                                  excluding: ["What about you?"], complete: true)
     XCTAssertEqual(more.map(\.slot), [0, 1, 3])
-    // Only the ASK slot asks back; elsewhere the echo is dropped as before.
+    // Only the ASK slot asks back; elsewhere the echo is dropped.
     let answer = ReplyParser.parse("1. How was your day?\n2. It was busy.", roles: roles,
                                    echoOf: remark, complete: true)
     XCTAssertEqual(answer.map(\.text), ["It was busy."])
@@ -216,9 +215,7 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testChoiceRepliesLoseOnlyTheYesOrNoInFront() {
-    // B21, measured. Kept word for word until the live sessions of 2026-11-25, where a yes in
-    // front of nearly every answer to a choice or an open question read wrong; only that
-    // opener is taken off now.
+    // Only the yes or no opener is taken off; the rest is kept word for word.
     let remark = "Emily called. Do you want to go to the Mariners game on Sunday, or have lunch"
       + " at home?"
     let text = "1. Yes, I want to watch the game.\n2. No, I’ll have lunch at home."
@@ -231,7 +228,6 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testAGreetingGetsItsSetAnswer() {
-    // Seen on 2026-11-25: "I like this greeting." and "I feel happy now." to "Good morning!".
     let statement = RemarkKind.statement.roles
     let text = "1. I like this greeting.\n2. I feel happy now.\n3. What time is it?"
       + "\n4. Let's eat breakfast."
@@ -257,7 +253,6 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testTheRemarkHandedBackAsSomethingSaidIsDropped() {
-    // Seen on 2026-11-25, four runs of five.
     let text = "1. I said, \"Damn, the car won't start.\"\n2. I feel frustrated."
       + "\n3. Why won't the car start?\n4. Let's check the battery."
     let parsed = ReplyParser.parse(text, roles: RemarkKind.statement.roles,
@@ -268,7 +263,6 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testRepliesThatDifferInOneWordAreAllKept() {
-    // B12 and B13, measured.
     let open = RemarkKind.open.roles
     let quiet = "1. It was quiet.\n2. It was busy.\n3. How was your weekend?\n4. I don’t know."
     XCTAssertEqual(ReplyParser.parse(quiet, roles: open, echoOf: "How was your day?",
@@ -291,7 +285,7 @@ final class ReplyParserCheckTests: XCTestCase {
   }
 
   func testFourDifferentRefusalsAreAllKept() {
-    // B17, measured: a reply with no content word is never a duplicate.
+    // A reply with no content word is never a duplicate.
     for text in ["1. No.\n2. Not today.\n3. No, thank you.\n4. No, sorry.",
                  "1. No, I can’t come.\n2. No, I’m busy.\n3. No, I’ll stay home."
                    + "\n4. No, I don’t want to."] {

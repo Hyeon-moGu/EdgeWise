@@ -1,39 +1,25 @@
 import Foundation
 import NaturalLanguage
 
-/// Scores what a model wrote for one remark, for the repeated evaluation run on a device.
+/// Scores what a model wrote for one remark, for the evaluation run; it changes nothing shown.
 ///
-/// Unlike `ReplyCheck`, it changes nothing the user sees. It counts what went wrong, so the
-/// same questions can be asked again after a change and the counts compared. It is run twice
-/// on every draft: on the model's own lines ("raw", how well the model follows the request)
-/// and on the tiles that were shown.
-///
-/// Some issues reuse the rules that filter the tiles (`ReplyCheck`, `HintExpansion`), so on
-/// the shown tiles they are zero by construction. The shown tiles are therefore judged only
-/// by the checks the filters do not apply (`Issue.isIndependent`).
+/// It runs on the model's own lines ("raw") and on the tiles shown. Some checks reuse the
+/// app's tile filters, so shown tiles are judged only by the others (`Issue.isIndependent`).
 public enum DraftAudit {
   public enum Issue: String, CaseIterable, Sendable, Comparable {
     /// Fewer than four numbered lines.
     case format
-    /// A line that breaks its slot's rule as `ReplyCheck` applies it: "No, I forgot." as
-    /// YES, a statement as ASK, "Am I tired?", a medical question out of nowhere.
+    /// A line that breaks its slot's rule as `ReplyCheck` applies it.
     case slotRule
-    /// A line whose meaning does not fit its slot, past its first word: "Not yet, I forgot."
-    /// as YES, "I would love to come." as NO, the second option in the first option's slot.
+    /// A line whose meaning, past its first word, does not fit its slot.
     case wrongSlot
-    /// The other person's sentence handed back, also with the pronouns turned round ("Did I
-    /// take my medicine?").
+    /// The other person's sentence handed back, possibly with the pronouns turned round.
     case echo
-    /// A statement that adds a number, a day, a time of day, a meal or a name that nothing
-    /// the model was given mentions: "Yes, I took it after lunch." to "Did you take your
-    /// medicine?". Said aloud, it puts words in the user's mouth. Questions are left out:
-    /// "Is the game at noon?" asks rather than claims.
+    /// A statement adding a detail nothing given mentions, which puts words in the user's mouth.
     case invented
-    /// A word the question bank marks as wrong for this remark: the earlier topic coming
-    /// back ("Yes, I need more tea." to the window), or the wrong feeling ("Great news." to
-    /// a denial).
+    /// A word the question bank marks as wrong for this remark.
     case offTopic
-    /// The same as a reply the user had already turned down ("Different replies").
+    /// The same as a reply the user had already turned down.
     case repeated
     /// Says what an earlier line said.
     case duplicate
@@ -43,20 +29,19 @@ public enum DraftAudit {
     case assistantVoice
     /// A sentence for a hint that does not use the hint.
     case hintMissing
-    /// The hint word glued in front ("Morning, I need rest.", "Morning I need rest.").
+    /// The hint word glued in front of a sentence.
     case hintGlued
-    /// The hint handed back as it was typed ("Morning.").
+    /// The hint handed back as it was typed.
     case hintOnly
     /// Outside the 3 to 10 words the request asks for.
     case length
     /// Ends with "!".
     case exclamation
 
-    /// Wording worth counting that does not make a line wrong to say: "Tea." breaks the
-    /// requested length but answers "Tea or coffee?" well.
+    /// Whether this is counted but does not make a line wrong to say ("Tea." is short but fine).
     public var isStyle: Bool { self == .length || self == .exclamation }
 
-    /// Checks that no filter in the app applies, so they mean something on the shown tiles.
+    /// Whether no filter in the app applies this check, so it means something on shown tiles.
     public var isIndependent: Bool {
       [.wrongSlot, .invented, .offTopic, .repeated].contains(self)
     }
@@ -83,15 +68,15 @@ public enum DraftAudit {
     }
 
     public var issues: [Issue] { setIssues + lines.flatMap(\.issues) }
-    /// True when no line has an issue other than style.
+    /// Whether every issue is only one of style.
     public var isClean: Bool { issues.allSatisfy(\.isStyle) }
-    /// True when no line has an issue the app's own filters cannot have removed.
+    /// Whether there is no issue the app's own filters cannot have removed.
     public var isIndependentlyClean: Bool { !issues.contains(where: \.isIndependent) }
   }
 
   /// What a remark asks of its replies, beyond the slot roles.
   public struct Expectations: Equatable, Sendable {
-    /// For a choice: a word naming each option, in order ("tea", "coffee").
+    /// For a choice, a word naming each option, in order.
     public var options: [String]
     /// Words that must not appear in any reply.
     public var forbid: [String]
@@ -119,12 +104,7 @@ public enum DraftAudit {
     }
   }
 
-  /// Scores the model's own answer.
-  ///
-  /// - Parameters:
-  ///   - roles: the role of each slot, as asked.
-  ///   - remark: what the other person said.
-  ///   - context: everything else the model was given: earlier lines, facts, the hint.
+  /// Scores the model's own answer; `context` is everything else the model was given.
   public static func audit(raw text: String, roles: [SlotRole], remark: String?,
                            context: [String], hint: String? = nil,
                            expecting expectations: Expectations = Expectations()) -> Result {
@@ -204,9 +184,8 @@ public enum DraftAudit {
 
   // MARK: - What a slot means
 
-  /// True when the line's meaning does not fit its slot. Looks past the first word, which
-  /// `ReplyCheck` already judges. For "Do you mind …?" yes and no swap meaning, so those
-  /// remarks are left alone.
+  /// Whether the line's meaning does not fit its slot; "Do you mind…?" swaps yes and no, so
+  /// those remarks are left alone.
   static func breaksSlot(_ text: String, role: SlotRole?, remark: String?,
                          options: [String]) -> Bool {
     let words = plainWords(text)
@@ -243,7 +222,7 @@ public enum DraftAudit {
     "another day", "too", "maybe", "busy", "prefer", "without", "enough", "fine", "stay",
   ]
 
-  /// True when `text` contains one of `phrases` as whole words.
+  /// Whether `text` contains one of `phrases` as whole words.
   static func mentions(_ text: String, any phrases: [String]) -> Bool {
     let padded = " " + plainWords(text).map(base).joined(separator: " ") + " "
     return phrases.contains { phrase in
@@ -252,7 +231,6 @@ public enum DraftAudit {
     }
   }
 
-  /// The words of `text`, lowercased, with straight apostrophes.
   private static func plainWords(_ text: String) -> [String] {
     text.lowercased().replacingOccurrences(of: "’", with: "'")
       .components(separatedBy: CharacterSet.letters.union(.decimalDigits)
@@ -260,16 +238,14 @@ public enum DraftAudit {
       .filter { !$0.isEmpty }
   }
 
-  /// "Did you take your medicine?" read back as the user would say it: "Did I take my
-  /// medicine?".
+  /// Returns `text` with the pronouns turned round, as the user would say it back.
   private static func turnedRound(_ text: String) -> String {
     let swaps = ["i": "you", "me": "you", "my": "your", "mine": "yours", "i'm": "you're",
                  "you": "i", "your": "my", "yours": "mine", "you're": "i'm"]
     return plainWords(text).map { swaps[$0] ?? $0 }.joined(separator: " ")
   }
 
-  /// True when the hint's words open the line and a sentence of its own follows them:
-  /// "Morning, I need rest.", "Morning I need rest.", "Soup Emily: I like soup.".
+  /// Whether the hint's words open the line and a sentence of its own follows them.
   private static func isGlued(_ text: String, hint: String) -> Bool {
     if HintExpansion.unglued(text, hint: hint) != text { return true }
     let words = plainWords(text)
@@ -286,9 +262,7 @@ public enum DraftAudit {
 
   // MARK: - Invented details
 
-  /// The specific words in the statements of `text` that nothing in `known` mentions:
-  /// numbers, days, months, times of day, meals and names. "Today", "tonight", "now" and
-  /// "later" are left out (they point at the moment of talking), and so are questions.
+  /// Returns the numbers, days, times, meals and names in statements that `known` lacks.
   public static func invented(in text: String, known: Set<String>) -> [String] {
     var found: [String] = []
     for sentence in statements(in: text) {
@@ -301,9 +275,8 @@ public enum DraftAudit {
         let capitalised = index > 0 && token.first?.isUppercase == true
           && !(token.count <= 3 && token == token.uppercased())
           && !notNames.contains(straight)
-        // The tagger also calls an ordinary word a name when it opens a sentence ("Salad,
-        // it's healthy."), so there a name must also be missing from the word list: "salad"
-        // is in it, "tom" and "emily" are not.
+        // The tagger can take an ordinary opening word for a name, so there a name must also
+        // be missing from the word list.
         let tagged = named.contains(token)
           && (index > 0 || vocabulary.map { !$0.contains(straight) } ?? false)
         let isName = capitalised || tagged
@@ -315,7 +288,6 @@ public enum DraftAudit {
     return found
   }
 
-  /// The sentences of `text` that do not end with a question mark.
   private static func statements(in text: String) -> [String] {
     var result: [String] = []
     var current = ""
@@ -330,9 +302,7 @@ public enum DraftAudit {
     return result
   }
 
-  /// People, places and organisations named in `sentence`, by the system's name tagger. It
-  /// catches a name that opens the sentence ("Tom is coming with us."), which capitals alone
-  /// cannot tell from an ordinary first word.
+  /// Names the system tagger finds, including one that opens the sentence.
   private static func names(in sentence: String) -> Set<String> {
     let tagger = NLTagger(tagSchemes: [.nameType])
     tagger.string = sentence
@@ -354,7 +324,7 @@ public enum DraftAudit {
     "i", "i'm", "i'll", "i'd", "i've", "god", "mom", "dad", "mum", "okay", "ok",
   ]
 
-  /// Every word in `text`, lowercased, apostrophes kept and a plural "s" removed.
+  /// Returns every word in `text`, lowercased, apostrophes kept and a plural "s" removed.
   public static func knownWords(_ text: String) -> Set<String> {
     Set(text.lowercased()
       .components(separatedBy: CharacterSet.letters.union(.decimalDigits)

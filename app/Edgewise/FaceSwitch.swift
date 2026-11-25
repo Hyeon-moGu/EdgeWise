@@ -13,12 +13,11 @@ struct FaceReading: Equatable {
   let tracked: Bool
 }
 
-/// Reads head angles from the front TrueDepth camera, about 60 times a second. What they
-/// mean (a nod, a shake) is decided by the recognisers in EdgewiseCore, which are tested
-/// without a camera.
+/// Reads head angles from the front TrueDepth camera with ARKit face tracking, once per frame.
+/// What they mean (a nod, a shake) is decided by the recognisers in EdgewiseCore.
 ///
-/// Uses ARKit face tracking. Frames are analysed on the device and never stored or sent
-/// anywhere; only the few numbers in `FaceReading` leave this class.
+/// Frames are analysed on the device and never stored or sent anywhere; only the few numbers
+/// in `FaceReading` leave this class.
 @MainActor
 final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
   enum State: Equatable {
@@ -29,12 +28,10 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
   }
 
   @Published private(set) var state: State = .off
-  /// True while a face is in view of the camera.
   @Published private(set) var faceVisible = false
   /// The latest reading, refreshed a few times a second for the practice screen.
   @Published private(set) var shown: FaceReading?
 
-  /// Called with every reading.
   var onReading: ((FaceReading) -> Void)?
 
   static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
@@ -156,9 +153,8 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
 
 #if DEBUG
   /// Records every face reading to a CSV file when the app is launched with `-recordface`,
-  /// so real movements can be replayed through the recognisers in EdgewiseCore on a Mac and
-  /// the thresholds set from data instead of by feel. Debug builds only; the file holds
-  /// angles, never an image.
+  /// so real movements can be replayed through the recognisers in EdgewiseCore. The file
+  /// holds angles, never an image.
   private struct FaceRecorder {
     private let url: URL?
     private var lines: [String] = []

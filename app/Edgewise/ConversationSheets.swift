@@ -2,10 +2,9 @@ import SwiftUI
 
 // The sheets opened from the conversation screen: typing, the other person's words, the camera.
 
-/// Two ways to say something of your own. Speak says what was typed exactly as written, with
-/// no model involved, so nothing can refuse it. Write it for me takes a word or two and has
-/// the model draft four full sentences around them, for when typing the whole sentence would
-/// take too long.
+/// Two ways to say something of your own. Speak says the typed words exactly, with no model
+/// that could refuse them; Write it for me has a model draft four sentences from a word or
+/// two, for when typing a whole sentence would take too long.
 struct TypeToSpeakView: View {
   /// Replies currently on screen, offered as a starting point to edit.
   var suggestions: [String] = []

@@ -41,7 +41,7 @@ final class GestureSelectionTests: XCTestCase {
   }
 
   func testANodAfterAStatementSaysNothing() {
-    // Seen on the iPad: the idle app said "Hi, how are you?" after a nod at nobody.
+    // A nod at nobody must not say one of the replies on screen.
     var selection = statement()
     XCTAssertNil(selection.offered)
     XCTAssertEqual(selection.handle(.yes, at: 5), [])
@@ -206,7 +206,6 @@ final class GestureSelectionTests: XCTestCase {
     XCTAssertEqual(selection.offered, "tile-0")
     XCTAssertEqual(selection.tick(at: 30), [])
     XCTAssertEqual(selection.offered, "tile-0")
-    // The next shake moves on as usual.
     XCTAssertEqual(selection.handle(.no, at: 31), [.offered("tile-1")])
   }
 

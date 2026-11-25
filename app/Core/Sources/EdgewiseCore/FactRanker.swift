@@ -4,11 +4,8 @@ import NaturalLanguage
 /// Picks the few remembered facts that relate to what was just said, so prompts stay short
 /// and unrelated facts are not dragged into replies. Runs entirely on the device.
 ///
-/// A fact is used only if it shares a meaningful word with the remark ("Emily", "coffee", in
-/// any form of the word: see `sameWord`) or belongs to the same everyday topic (a question about medicine and a fact about a pill
-/// schedule). Apple's sentence embedding only orders the facts that qualify: measured on its
-/// own it pulled a medication fact into "How was your day?" and missed it for "Did you take
-/// your medicine?".
+/// A fact qualifies by sharing a meaningful word (`sameWord`) or an everyday topic with the
+/// remark. Apple's sentence embedding is too loose to choose facts, so it only orders them.
 public enum FactRanker {
   public struct Score {
     public let fact: MemoryFact
@@ -41,12 +38,8 @@ public enum FactRanker {
   /// The facts to put in the prompt: every word match and, for an open question or a
   /// statement, at most two topic-only matches.
   ///
-  /// A yes-or-no question and a choice get word matches only. Their answers are a yes, a no
-  /// or one of the options, which a fact on the same topic does not change: with "Takes
-  /// riluzole twice a day." in the request the model still wrote "Yes, I took it." to "Did
-  /// you take your medicine?". What the fact did do was pin the request to the device, mark
-  /// what was said as private, and turn up in the other tiles ("I want tea instead." under
-  /// a choice between a game and lunch).
+  /// A yes-or-no question or a choice gets word matches only: a topic match would not change
+  /// the answer, only pin the request to the device and mark what was said as private.
   public static func relevant(to remark: String, in facts: [MemoryFact],
                               limit: Int = 4) -> [MemoryFact] {
     let all = scores(for: remark, in: facts)
@@ -59,16 +52,14 @@ public enum FactRanker {
 
   // MARK: - Words
 
-  /// A meaningful word as it was said and in its dictionary form: "grew" and "grow",
-  /// "children" and "child".
+  /// A meaningful word as it was said and in its dictionary form ("grew" and "grow").
   struct WordForm: Equatable {
     let word: String
     let lemma: String
   }
 
-  /// The meaningful words of a text. The dictionary form comes from Apple's lemmatizer, which
-  /// reads the word in its sentence ("Wears hearing aids." gives "hear", "Grew up in Ohio."
-  /// gives "grow"); a word it does not know (a drug's name, a surname) stands for itself.
+  /// The meaningful words of a text, lemmatized in their sentence; a word the lemmatizer does
+  /// not know (a drug's name) stands for itself.
   static func wordForms(_ text: String) -> [WordForm] {
     if let known = cache.value(for: text) { return known }
     var forms: [WordForm] = []
@@ -89,16 +80,9 @@ public enum FactRanker {
     return forms
   }
 
-  /// True when two words are forms of one word: the same dictionary form ("grew" and "grow",
-  /// "watches" and "watching"), one made from the other with a plain ending ("teach" and
-  /// "teacher", "garden" and "gardening"), or the same first six letters ("allergic" and
-  /// "allergies", "retired" and "retirement").
-  ///
-  /// Until 2026-11-25 two words matched when their first four letters did. A profile written
-  /// to test that sent "Wears hearing aids." with "Did you take your heart pill?" and "Worked
-  /// as an electrician." with "Did you see the news about the election?", and "Where did you
-  /// grow up?" missed "Grew up in Ohio on a farm.". The ending has to be one of a short list
-  /// because "hear" is also how "heart" starts, and "pain" how "paint" does.
+  /// Whether two words are forms of one word: the same dictionary form, one made from the
+  /// other with a plain ending, or the same first six letters. The ending must be one of a
+  /// short list, since "hear" is also how "heart" starts.
   static func sameWord(_ first: WordForm, _ second: WordForm) -> Bool {
     if first.lemma == second.lemma { return true }
     for a in [first.word, first.lemma] {
@@ -126,7 +110,7 @@ public enum FactRanker {
     "s", "es", "ed", "ing", "ings", "er", "ers", "or", "ors", "ful", "ment", "ments",
   ]
 
-  /// The words of the facts are read again with every remark; reading them once is enough.
+  /// Word forms by text: the facts are read again with every remark.
   private static let cache = FormCache()
 
   private final class FormCache: @unchecked Sendable {
@@ -151,14 +135,8 @@ public enum FactRanker {
       .filter { $0.count >= 3 }
   }
 
-  /// Words that say nothing about what a remark is about, so sharing one connects nothing.
-  /// Besides the small words of any sentence, this holds the verbs a fact is framed with
-  /// ("Loves the Seattle Mariners", "Prefers tea over coffee") and words about time and degree
-  /// ("two years ago", "the late afternoon"). Measured with the sample profile before those
-  /// were added: "Happy new year!" sent "Was diagnosed with ALS two years ago.", "I love you."
-  /// sent "Loves the Seattle Mariners and watches every game." and "Sorry I'm late." sent
-  /// "Gets tired in the late afternoon.". Words such as watch, game, school and afternoon
-  /// still connect: "What would you like to watch tonight?" brings the Mariners fact.
+  /// Words that say nothing about what a remark is about, so sharing one connects nothing:
+  /// small words, the verbs a fact is framed with, and words about time and degree.
   private static let stopWords: Set<String> = [
     "the", "and", "you", "for", "are", "was", "not", "but", "can", "did", "how", "day",
     "get", "got", "has", "had", "her", "his", "him", "its", "let", "may", "our", "out",
@@ -180,11 +158,7 @@ public enum FactRanker {
 
   // MARK: - Topics
 
-  /// Kept narrow. With one topic for all food and drink and one for all pastimes, "Prefers
-  /// tea over coffee." went with "What do you want for dinner?" and the model answered "Tea
-  /// is my dinner choice."; "Loves the Seattle Mariners" went with "What kind of music do
-  /// you want on?" and it answered "Mariners music, please play." (47 tiles in the 360
-  /// drafts of 2026-11-25 used a fact that way).
+  /// An everyday topic, kept narrow so that a fact about tea does not answer one about dinner.
   enum Topic: Hashable {
     case health, family, drink, meal, sport, screen, music, reading, outdoors, work
   }
@@ -197,8 +171,7 @@ public enum FactRanker {
         found.insert(topic)
       }
     }
-    // "Takes riluzole twice a day": a dosing schedule is about health even when the drug's
-    // name is not a word anyone would list.
+    // A dosing schedule is about health even when the drug's name is in no list.
     let lowered = text.lowercased()
     if lowered.contains("take"), dosing.contains(where: { lowered.contains($0) }) {
       found.insert(.health)
@@ -206,27 +179,19 @@ public enum FactRanker {
     return found
   }
 
-  /// Drops the word "feel" where the next word is "like" or "about": there it means want or
-  /// think, not health. Measured with the sample profile before this rule: "Do you feel like
-  /// going out?" sent "Takes riluzole twice a day." and "Gets tired in the late afternoon.",
-  /// and "How do you feel about the game?" sent both next to the Mariners fact. Only "feel"
-  /// directly followed by the word counts, so "How are you feeling?", "How do you feel today?"
-  /// and "How do you feel? Like, honestly?" are still about health.
+  /// Drops "feel" directly before "like" or "about", where it means want or think, not health.
   private static func withoutFeelPhrases(_ text: String) -> String {
     text.replacingOccurrences(of: #"\bfeel\s+(?=(like|about)\b)"#, with: "",
                               options: [.regularExpression, .caseInsensitive])
   }
 
-  /// Entries of five letters or more match as the start of a word ("medic" covers medicine
-  /// and medication). Shorter ones match the word itself and its plain endings only ("eat",
-  /// "eats", "eating"; "game", "games"), so "show" is not in "shower", "band" not in
-  /// "bandage" and "ill" not in "will" or "illness".
+  /// Entries of five letters or more match as the start of a word ("medic"); shorter ones
+  /// match only the word and its plain endings, so "ill" is not in "will".
   private static func matches(_ word: String, _ entry: String) -> Bool {
     guard entry.count <= 4 else { return word.hasPrefix(entry) }
     guard word.hasPrefix(entry) || (entry.hasSuffix("e") && word.hasPrefix(entry.dropLast()))
     else { return false }
     if topicEndings.contains(String(word.dropFirst(entry.count))) { return true }
-    // "hike" -> "hiking", "dose" -> "dosed".
     return entry.hasSuffix("e")
       && ["ed", "ing"].contains(String(word.dropFirst(entry.count - 1)))
   }
@@ -240,7 +205,7 @@ public enum FactRanker {
                "painkill", "hurt", "ache", "sick", "sickness", "ill", "illness", "nurse",
                "doctor", "hospital", "clinic", "therap", "diagnos",
                "symptom", "tired", "fatigue", "sleep", "slept", "breath", "swallow", "feel",
-               // Not "treat": "Shall I treat you to lunch?" brought the ALS diagnosis.
+               // Not "treat", which is also an offer: "Shall I treat you to lunch?"
                "health", "treatment", "surger", "appoint", "wheelchair", "insurance"]),
     (.family, ["daughter", "son", "wife", "husband", "mother", "mom", "father", "dad",
                "brother", "sister", "kid", "child", "grand", "famil", "niece", "nephew",

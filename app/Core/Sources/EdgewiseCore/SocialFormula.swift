@@ -3,10 +3,8 @@ import Foundation
 /// What people say back to a greeting, thanks, a goodbye or "I love you".
 ///
 /// These have a set answer, and a model asked to "react" and "say how the user feels" writes
-/// around it: to "Good morning!" the on-device model wrote "I like this greeting." and "I
-/// feel happy now.", to "Thanks for listening to me." it wrote "I feel heard, I think." (20
-/// tiles in the 360 drafts of 2026-11-25). The set answer goes in the first one or two
-/// tiles; the model still writes the question and the next step.
+/// around it ("I like this greeting."). The set answer goes in the first one or two tiles;
+/// the model still writes the question and the next step.
 ///
 /// Only a remark that is nothing but the formula counts: "Good morning, Sam!" does, "Good
 /// morning! The nurse is running late." does not.
@@ -72,8 +70,8 @@ public enum SocialFormula {
     return []
   }
 
-  /// True when `text` is one of the set answers to `remark`, so it is not counted as
-  /// repeating the remark ("Good morning." to "Good morning!").
+  /// Whether `text` is one of the set answers to `remark`, so it is not counted as repeating
+  /// the remark ("Good morning." to "Good morning!").
   public static func isSetAnswer(_ text: String, to remark: String?) -> Bool {
     guard let remark else { return false }
     let key = ReplyParser.normalized(text)

@@ -6,10 +6,9 @@ import Foundation
 final class MemoryStore: ObservableObject {
   @Published private(set) var facts: [MemoryFact] = []
 
-  /// The facts the app learned by itself from conversations; every other fact was typed by
-  /// the user in Memory or onboarding. Kept in its own file so memory.json keeps its format,
-  /// and a missing file means every fact counts as typed. Only learned facts give way to
-  /// newer ones or are dropped when the store is full (see `MemoryHygiene`).
+  /// The facts the app learned from conversations; every other fact was typed by the user.
+  /// Only learned facts give way to newer ones or are dropped when the store is full (see
+  /// `MemoryHygiene`). Kept in a file of its own; without it every fact counts as typed.
   private var learned: Set<UUID> = []
 
   private let fileURL: URL
@@ -32,11 +31,12 @@ final class MemoryStore: ObservableObject {
 
   // MARK: - Editing
 
-  /// Adds a fact unless a stored one already says it, or it would displace something the
-  /// user typed. Returns the stored fact if added. The rules are in `MemoryHygiene`.
+  /// Adds a fact unless a stored one already says it or it would displace something the user
+  /// typed. The rules are in `MemoryHygiene`.
   ///
-  /// - Parameter isLearned: false for a fact the user typed; such a fact is never removed to
+  /// - Parameter isLearned: False for a fact the user typed; such a fact is never removed to
   ///   make room for a learned one.
+  /// - Returns: The stored fact, or nil if nothing was added.
   @discardableResult
   func add(_ text: String, tier: PrivacyTier, learned isLearned: Bool = true) -> MemoryFact? {
     let outcome = MemoryHygiene.adding(text, tier: tier, learned: isLearned, to: facts,
@@ -79,8 +79,8 @@ final class MemoryStore: ObservableObject {
 
   // MARK: - Retrieval
 
-  /// The few facts related to what was just said. The rules are in `FactRanker`, where they
-  /// are tested; it runs entirely on the device.
+  /// Returns the few facts related to what was just said, ranked on the device by
+  /// `FactRanker`.
   func relevant(to remark: String) -> [MemoryFact] {
     FactRanker.relevant(to: remark, in: facts)
   }

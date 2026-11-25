@@ -1,130 +1,10 @@
 import Foundation
 
-// Recognising a nod and a shake from the numbers a face tracker reports many times a
-// second. Everything here is plain arithmetic on (time, angle) samples, so it can be
-// tested on a Mac with made-up movements and needs no camera.
+// Recognising a nod and a shake from head angles. Everything here is plain arithmetic on
+// (time, angle) samples, so it can be tested with made-up movements and no camera.
 
-/// Finds an "excursion" on one axis: the value leaves where it was resting, and comes back
-/// soon after. A nod is one on the up-down axis; a shake is two opposite ones on the
-/// left-right axis.
-///
-/// Where the head rests is followed slowly, so sitting differently or looking at another
-/// part of the screen does not count as a movement, and a slow turn (to look at someone) is
-/// not mistaken for a quick deliberate one.
-public struct ExcursionDetector: Sendable {
-  public struct Excursion: Equatable, Sendable {
-    /// +1 or -1: which way the value went.
-    public let direction: Int
-    /// How far it went from rest, as a positive number.
-    public let peak: Double
-    public let start: TimeInterval
-    public let end: TimeInterval
-  }
-
-  /// How far from rest counts as having moved. Within half of this the value is "at rest".
-  public var threshold: Double
-  /// Out and back must take no longer than this; anything slower is not a gesture.
-  public var longest: TimeInterval = 1.2
-  /// How quickly the resting position follows slow drift (time constant, seconds).
-  public var drift: TimeInterval = 0.4
-
-  private enum Phase: Sendable {
-    case rest
-    case out(direction: Int)
-    /// Moved away and stayed: wait for the resting position to catch up.
-    case settling
-  }
-
-  private var phase = Phase.rest
-  private var baseline: Double?
-  private var lastTime: TimeInterval = 0
-  private var lastRest: TimeInterval = 0
-  private var leftRest: TimeInterval = 0
-  private var peak = 0.0
-
-  public init(threshold: Double) {
-    self.threshold = threshold
-  }
-
-  /// How far the latest value was from rest (signed), for checking the other axis.
-  public private(set) var deviation = 0.0
-
-  public mutating func reset() {
-    phase = .rest
-    baseline = nil
-    deviation = 0
-  }
-
-  /// Feeds one sample. Returns an excursion at the moment it completes.
-  public mutating func add(_ value: Double, at time: TimeInterval) -> Excursion? {
-    guard let base = baseline else {
-      baseline = value
-      lastTime = time
-      lastRest = time
-      return nil
-    }
-    let elapsed = max(time - lastTime, 0)
-    lastTime = time
-    let follow = 1 - exp(-elapsed / drift)
-    deviation = value - base
-
-    switch phase {
-    case .rest:
-      if abs(deviation) < threshold / 2 {
-        baseline = base + deviation * follow
-        lastRest = time
-      } else if abs(deviation) >= threshold {
-        phase = .out(direction: deviation > 0 ? 1 : -1)
-        peak = deviation
-        leftRest = lastRest
-      } else {
-        // Between rest and "moved": the head has settled a little to one side, as it does
-        // when the eyes go to another tile. Rest follows, but slowly, so the start of a real
-        // movement is not absorbed. Without this the resting position stayed wrong and the
-        // next nod was missed.
-        baseline = base + deviation * (1 - exp(-elapsed / (drift * 2.5)))
-      }
-      return nil
-
-    case let .out(direction):
-      if deviation * Double(direction) > peak * Double(direction) { peak = deviation }
-      if time - leftRest > longest {
-        phase = .settling
-        return nil
-      }
-      if abs(deviation) < threshold / 2 {
-        // Back where it started.
-        phase = .rest
-        lastRest = time
-        return Excursion(direction: direction, peak: abs(peak), start: leftRest, end: time)
-      }
-      if deviation * Double(direction) <= -threshold {
-        // Went straight through to the other side (a fast shake seen at a low frame rate).
-        let done = Excursion(direction: direction, peak: abs(peak), start: leftRest, end: time)
-        phase = .out(direction: -direction)
-        peak = deviation
-        leftRest = time
-        return done
-      }
-      return nil
-
-    case .settling:
-      // The head has moved somewhere and stayed there: make that the new resting position.
-      baseline = base + deviation * follow
-      if abs(value - (baseline ?? value)) < threshold / 2 {
-        phase = .rest
-        lastRest = time
-      }
-      return nil
-    }
-  }
-}
-
-/// Follows one axis (up-down or left-right) as a series of swings: from where a movement
-/// starts to where it turns back or stops. A swing is measured from extreme to extreme, not
-/// from a resting position, so small quick nods (5 degrees each way, a fifth of a second
-/// apart) count by their full size, and a head that has drifted a little does not shift
-/// what counts.
+/// Follows one axis as a series of swings, measured extreme to extreme rather than from rest
+/// so small quick nods count by their full size and slow drift does not matter.
 public struct SwingTracker: Sendable {
   public struct Swing: Equatable, Sendable {
     /// Signed size: end minus start.
@@ -164,7 +44,7 @@ public struct SwingTracker: Sendable {
         direction = value > start.value ? 1 : -1
         peak = (value, time)
       } else {
-        // Still: the swing that follows starts from here and now.
+        // Still: the next swing starts from now.
         anchor = (start.value, time)
       }
       return nil
@@ -188,19 +68,14 @@ public struct SwingTracker: Sendable {
   }
 }
 
-/// Recognises a nod (yes) and a shake (no) from the head's up-down and left-right angles,
-/// as patterns of swings (see `SwingTracker`).
+/// Recognises a nod (yes) and a shake (no) as patterns of swings in the head's angles.
 ///
-/// - A nod is a quick swing down followed at once by a swing back up. Up and then down does
-///   not count: glancing up at the person across the table and back is exactly that
-///   movement. Stopping at the bottom does not count either: that is looking down at the
-///   screen.
-/// - A shake is either a swing to one side and then past the starting point to the other,
-///   or three swings back and forth, within a few seconds, so slow and vigorous shakes both
-///   count. Turning to look at someone and back reaches only one side, and is not a shake.
-/// - A movement that goes about as far on the other axis is neither.
-/// - More bobs right after a nod are the same nod, and more swings after a shake are the
-///   same shake. The other gesture is never held back, so a shake can take a nod back at once.
+/// - A nod is a quick swing down then straight back up. Up then down is a glance at the
+///   other person, and stopping at the bottom is looking at the screen.
+/// - A shake crosses from one side past the start to the other, or swings back and forth
+///   three times. Turning to look at someone reaches only one side.
+/// - A movement about as large on the other axis is neither. Repeats of a gesture are the
+///   same gesture, but the other gesture is never held back, so a shake can undo a nod.
 public struct HeadGestureRecognizer: Sendable {
   public enum Gesture: Equatable, Sendable {
     case nod, shake
@@ -214,17 +89,14 @@ public struct HeadGestureRecognizer: Sendable {
     }
   }
 
-  /// The swing down of a nod takes no longer than this; the swing back up, which often
-  /// overshoots, no longer than `longestNodReturn`; the whole nod no longer than `longestNod`.
-  /// Measured: one deliberate nod went down 10 degrees in 0.3 s and up 24 in 0.8 s.
+  /// Time limits for a nod; the swing back up often overshoots, so its limit is longer.
   public var longestNodSwing: TimeInterval = 0.6
   public var longestNodReturn: TimeInterval = 0.9
   public var longestNod: TimeInterval = 1.3
-  /// Each swing of a shake, and the whole shake.
+  /// The longest a swing of a shake, and the whole shake, may take.
   public var longestShakeSwing: TimeInterval = 1.3
   public var longestShake: TimeInterval = 2.8
-  /// After a gesture, the same gesture does not count again for this long, and for as long
-  /// as the same movement carries on.
+  /// How long after a gesture, or its continuing movement, the same gesture does not count.
   public var quietTime: TimeInterval = 0.5
   /// The other axis may move at most this fraction of the gesture's own size.
   public var purity = 0.75
@@ -232,7 +104,6 @@ public struct HeadGestureRecognizer: Sendable {
   private var pitch: SwingTracker
   private var yaw: SwingTracker
   private var lastPitchSwing: SwingTracker.Swing?
-  /// The last two left-right swings, oldest first.
   private var yawSwings: [SwingTracker.Swing] = []
   private var nodQuietUntil: TimeInterval = 0
   private var shakeQuietUntil: TimeInterval = 0
@@ -268,8 +139,8 @@ public struct HeadGestureRecognizer: Sendable {
     shakeQuietUntil = 0
   }
 
-  /// Feeds one sample of the head's angles in radians. `yaw` must be continuous (see
-  /// `AngleUnwrapper`). Returns a gesture at the moment it completes.
+  /// Feeds one sample of the head's angles, in radians, and returns a gesture at the moment
+  /// it completes. `yaw` must be continuous (see `AngleUnwrapper`).
   public mutating func add(time: TimeInterval, pitch pitchAngle: Double,
                            yaw yawAngle: Double) -> Gesture? {
     recent.append(Reading(time: time, pitch: pitchAngle, yaw: yawAngle))
@@ -315,7 +186,6 @@ public struct HeadGestureRecognizer: Sendable {
     return range(\.yaw, from: down.start, to: up.end) <= -down.delta * purity
   }
 
-  /// `swings` are the latest left-right swings, oldest first, the newest just ended.
   private func isShake(_ swings: [SwingTracker.Swing]) -> Bool {
     guard swings.count >= 2 else { return false }
     let pair = Array(swings.suffix(2))
@@ -324,8 +194,7 @@ public struct HeadGestureRecognizer: Sendable {
     return isBackAndForth(swings[0], swings[1], swings[2])
   }
 
-  /// Out to one side, then back past where it started to the other, by a comparable amount.
-  /// A big turn that only overshoots a little on the way back is not one.
+  /// Out to one side, then past the start to the other by a comparable amount.
   private func isCrossingShake(_ first: SwingTracker.Swing, _ second: SwingTracker.Swing)
     -> Bool {
     guard alternate([first, second]), abs(first.delta) >= threshold * 0.6,
@@ -336,8 +205,7 @@ public struct HeadGestureRecognizer: Sendable {
     return pure([first, second])
   }
 
-  /// Three swings back and forth with no pause, the middle one full size and the outer two
-  /// comparable to it: a vigorous shake, wherever it is centred.
+  /// Three swings back and forth, the middle one full size: a vigorous shake.
   private func isBackAndForth(_ first: SwingTracker.Swing, _ middle: SwingTracker.Swing,
                               _ last: SwingTracker.Swing) -> Bool {
     let swings = [first, middle, last]
@@ -348,7 +216,7 @@ public struct HeadGestureRecognizer: Sendable {
     return pure(swings)
   }
 
-  /// Consecutive (no pause between), alternating in direction, each and all quick enough.
+  /// Swings that follow on without a pause, alternate in direction and are quick enough.
   private func alternate(_ swings: [SwingTracker.Swing]) -> Bool {
     for (a, b) in zip(swings, swings.dropFirst()) {
       guard a.delta * b.delta < 0, b.start == a.end else { return false }
@@ -358,7 +226,7 @@ public struct HeadGestureRecognizer: Sendable {
     return swings.allSatisfy { $0.end - $0.start <= longestShakeSwing }
   }
 
-  /// The head did not move up and down about as much at the same time.
+  /// The head moved up and down clearly less than it swung from side to side.
   private func pure(_ swings: [SwingTracker.Swing]) -> Bool {
     guard let first = swings.first, let last = swings.last else { return false }
     let smallest = swings.map { abs($0.delta) }.min() ?? 0
@@ -375,7 +243,7 @@ public struct HeadGestureRecognizer: Sendable {
 }
 
 /// Turns an angle that jumps between -pi and pi into one that changes smoothly, so a head
-/// facing "backwards" in the tracker's coordinates does not look like it spun around.
+/// facing backwards in the tracker's coordinates does not look as if it spun around.
 public struct AngleUnwrapper: Sendable {
   private var last: Double?
   private var total = 0.0

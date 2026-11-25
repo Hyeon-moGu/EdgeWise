@@ -144,8 +144,8 @@ final class HeadGestureTests: XCTestCase {
   }
 
   func testAVigorousShakeOffCentreIsOneNo() {
-    // Recorded on a device: about four seconds of shaking 35 to 45 degrees, centred well to
-    // one side of where the head rested. One "no", not three.
+    // From a recording: about four seconds of shaking 35 to 45 degrees, centred well to one
+    // side of where the head rested. One "no", not three.
     var motion = Motion()
     motion.hold(1)
     motion.move(yaw: -9, over: 0.3)
@@ -160,8 +160,8 @@ final class HeadGestureTests: XCTestCase {
   }
 
   func testASlowDeliberateNodThatOvershootsOnTheWayUpCounts() {
-    // Recorded on a device: down 10 degrees in 0.3 s, then up 24 in 0.8 s, past where it
-    // started, then back.
+    // From a recording: down 10 degrees in 0.3 s, then up 24 in 0.8 s, past where it started,
+    // then back.
     var motion = Motion()
     motion.hold(1)
     motion.move(pitch: -10, over: 0.32)

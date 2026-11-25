@@ -55,7 +55,7 @@ final class ChoiceRecallTests: XCTestCase {
   }
 
   func testATilePickedOnceIsNotAHabitYet() {
-    // Seen on the iPad: one slip of a pick came back as "Last time" for days.
+    // One pick can be a slip.
     var stored = ChoiceRecall.recording([], remark: "What do you want for dinner?",
                                         reply: "Soup, please.", slot: 1, now: now)
     XCTAssertNil(ChoiceRecall.recall(for: "What do you want for dinner?", in: stored))
@@ -74,7 +74,7 @@ final class ChoiceRecallTests: XCTestCase {
     func habit(_ remark: String, _ reply: String, slot: Int? = 0) -> [PastChoice] {
       [PastChoice(remark: remark, reply: reply, slot: slot, count: 3, lastUsed: now)]
     }
-    // A statement is never answered from the past (found in review, 2026-11-25).
+    // A statement is never answered from the past.
     XCTAssertNil(ChoiceRecall.recall(for: "Emily is not coming on Sunday.",
                                      in: habit("Emily is coming over on Sunday.",
                                                "I am happy about it.", slot: 1)))
@@ -88,7 +88,7 @@ final class ChoiceRecallTests: XCTestCase {
     // "not" on one side only.
     XCTAssertNil(ChoiceRecall.recall(for: "What do you not want for dinner?",
                                      in: habit("What do you want for dinner?", "Pasta, please.")))
-    // A yes written for another kind of question (stored by a slip on the iPad).
+    // A yes written for another kind of question, stored by a slip.
     XCTAssertNil(ChoiceRecall.recall(for: "What would you like to watch tonight?",
                                      in: habit("What would you like to watch tonight?",
                                                "Yes, I want more tea.", slot: 1)))
@@ -102,8 +102,7 @@ final class ChoiceRecallTests: XCTestCase {
   }
 
   func testAYesOrANoToAYesOrNoQuestionIsNotBroughtBack() {
-    // Seen on the iPad: "Yes, I took it after lunch." in the yes place under "Did you take
-    // your medicine this morning?".
+    // Yesterday's yes is not today's answer.
     let stored = [choice("Did you take your medicine?", "Yes, I took it after lunch.", slot: 0),
                   choice("Should I open the window a little?", "No, keep it closed.", slot: 1)]
     XCTAssertNil(ChoiceRecall.recall(for: "Did you take your medicine this morning?", in: stored))

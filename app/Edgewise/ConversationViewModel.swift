@@ -2,6 +2,14 @@ import Combine
 import Foundation
 import SwiftUI
 
+/// Runs one conversation: the other person's remarks, the reply tiles and what the user says.
+///
+/// Replies are drafted while the other person is still talking; the early tiles are kept only
+/// if the finished remark has the same wording and kind, and are replaced otherwise. Picked
+/// replies are spoken, and facts are learned from them on the device. Learned facts start
+/// device-only, and lines drawn from them are marked so they never reach the cloud. Nods and
+/// shakes count only once the remark is finished, the replies are ready and the app is not
+/// speaking.
 @MainActor
 final class ConversationViewModel: ObservableObject {
   @Published private(set) var turns: [Turn] = []
@@ -20,16 +28,12 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var preparedEarly = false
   /// True while a newer draft is being made but the current tiles should stay usable.
   @Published private(set) var keepsTilesWhileThinking = false
-  /// What each of the four slots will hold for the request in flight, so the screen can
-  /// label the tiles before the replies arrive.
+  /// The roles of the four slots in the request in flight, to label tiles before they fill.
   @Published private(set) var pendingRoles: [SlotRole] = RemarkKind.yesNo.roles
-  /// After a yes-or-no question was answered with a nod or a shake: the question back that
-  /// was drafted with the answer, offered once more ("Say this too?"). Before the answer a
-  /// nod and a shake both answer the question, so the question back cannot be chosen then.
+  /// The question back ("Say this too?") offered after a yes-or-no answer given by face.
   @Published private(set) var followUp: Reply?
   private var followUpTask: Task<Void, Never>?
-  /// A word or two the user typed for what they mean. While it is set, the tiles on screen
-  /// are full sentences built on it rather than the model's own guesses.
+  /// A word or two the user typed; while it is set, the tiles are sentences built on it.
   @Published private(set) var hint: String?
 
   /// Recent model requests, newest first, for the Activity screen. Kept in memory only.
@@ -51,8 +55,7 @@ final class ConversationViewModel: ObservableObject {
   private var generation = 0
   private var suggestionTask: Task<Void, Never>?
   private var previewTask: Task<Void, Never>?
-  /// The replies on screen for the remark being answered. Only a set the user asks for
-  /// ("More") avoids them; see `ShownReplies`.
+  /// The replies shown for the remark being answered; see `ShownReplies`.
   private var shown = ShownReplies()
   /// The draft key (see `draftKey`) of the partner text the request in flight was started for.
   private var inFlightFor: String?
@@ -60,8 +63,7 @@ final class ConversationViewModel: ObservableObject {
   private var pregeneratedFor: String?
   /// A reply recalled from the user's own history for the remark being answered.
   private var recalled: Reply?
-  /// True when the replies on screen were drafted with a device-only fact in the request, so
-  /// the one that is said stays out of later requests to the cloud (`Turn.staysOnDevice`).
+  /// Whether the tiles were drafted with a device-only fact (see `Turn.staysOnDevice`).
   private var repliesDrawOnPrivateFacts = false
   private var cancellables = Set<AnyCancellable>()
   /// Exchanges waiting to be mined for facts once the model is idle.
@@ -113,16 +115,12 @@ final class ConversationViewModel: ObservableObject {
       .store(in: &cancellables)
     engine.setStyle(summary: style.summary)
 
-    // Nods and shakes count only once the other person has finished and the replies are
-    // ready: a nod while listening is not an answer, and neither is one made while replies
-    // are being written or the app itself is speaking. Read at the moment a signal arrives.
     access.isWindowOpen = { [weak self] in
       guard let self else { return false }
       return !self.isThinking && self.liveText == nil && !self.speaker.isSpeaking
     }
 
-    // Do not transcribe the app's own voice: mute the microphone feed while speaking and for
-    // a moment after, so the tail of the speech is not heard as the partner.
+    // Listening pauses while the app speaks and briefly after, so it does not hear itself.
     speaker.$isSpeaking
       .removeDuplicates()
       .sink { [weak self] speaking in
@@ -173,19 +171,16 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  /// The other person is mid-sentence. Show what has been heard and start drafting replies
-  /// once the text has held still for a moment.
+  /// Shows what the other person has said so far and drafts once it holds still a moment.
   func partnerSpeaking(_ partial: String) {
     let piece = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-    // "Oh" or "Mm" alone is not somebody talking: it changes nothing on screen and does not
-    // close the moment for a nod. (More words may follow, and then they count.)
+    // "Oh" or "Mm" alone is not somebody talking and does not close the moment for a nod.
     guard !piece.isEmpty, !RemarkKind.isOnlySounds(piece) else { return }
     let trimmed = continued(piece)
     liveText = trimmed
     previewTask?.cancel()
-    // A noise can be heard as a word that is then withdrawn, and listening can stop with an
-    // error; neither sends a final result. Without this the screen kept saying "They're
-    // saying" and nods stopped counting until the next full sentence.
+    // A withdrawn word or a listening error sends no final result, so the live text clears
+    // itself after a quiet spell and nods count again.
     liveWatch?.cancel()
     liveWatch = Task { [weak self] in
       try? await Task.sleep(for: .seconds(3))
@@ -196,11 +191,9 @@ final class ConversationViewModel: ObservableObject {
     // Tiles built on the user's own words stay until they are used or dismissed.
     guard hint == nil else { return }
     guard trimmed.split(separator: " ").count >= 3 else { return }
-    // Words that carry the remark on without changing what is asked leave the replies as
-    // they are: drafting again would change the tiles under a nod that is about to be made.
+    // Drafting again would change the tiles under a nod that is about to be made.
     if let base = continuingRemark, keepsReplies(for: trimmed, carriedOnFrom: base) { return }
-    // Drafting from half a sentence is what the on-device model is for. Without it every
-    // draft is a request to the cloud, and those are made once, for the finished remark.
+    // Only the on-device model drafts from half a sentence; the cloud is asked once, at the end.
     guard engine.onDeviceAvailable else { return }
     previewTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
@@ -218,16 +211,13 @@ final class ConversationViewModel: ObservableObject {
   /// How soon after a remark more words carry it on rather than start a new one.
   private static let continuationWindow: Duration = .seconds(3)
 
-  /// A pause in the middle of a remark ends the turn too early. On the iPad "Do you want the
-  /// lights off, … or a little on?" was heard as two remarks and only the second half was
-  /// answered; "Hi! … Did you sleep well?" was split the same way. Words that start within a
-  /// moment of the last remark, before the user has said anything, carry it on.
-  /// True when replies for `base` are on screen (or being written) and still answer it now
-  /// that more was said (see `RemarkKind.asksTheSame`).
+  /// Whether the replies for `base` still answer it now that more was said.
   private func keepsReplies(for carriedOn: String, carriedOnFrom base: String) -> Bool {
     (!replies.isEmpty || isThinking) && RemarkKind.asksTheSame(carriedOn, as: base)
   }
 
+  /// Joins the text onto the remark it carries on. A pause mid-remark ends a turn too early, so
+  /// words soon after a remark, before the user has said anything, carry it on.
   private func continued(_ text: String) -> String {
     if continuingRemark == nil, let last = turns.last, last.speaker == .partner,
        let ended = partnerRemarkEnded, ContinuousClock.now - ended < Self.continuationWindow {
@@ -263,7 +253,6 @@ final class ConversationViewModel: ObservableObject {
       turns.append(Turn(speaker: .partner, text: trimmed))
     }
     partnerRemarkEnded = .now
-    // Something new was said: the question back to the last answer is out of date.
     clearFollowUp()
     if let carriedOnFrom, hint == nil, keepsReplies(for: trimmed, carriedOnFrom: carriedOnFrom) {
       #if DEBUG
@@ -272,15 +261,9 @@ final class ConversationViewModel: ObservableObject {
       return
     }
 
-    // The user typed towards the tiles that are on screen; something else being said must
-    // not take them away. More, or dismissing the hint, drafts for the new remark.
     if hint != nil, !replies.isEmpty || isThinking { return }
 
-    // Replies drafted while they were talking are kept only if the final wording is exactly
-    // what they were drafted for. A few more words can turn the meaning round ("Are you
-    // feeling" ... "worse?") or change a yes-or-no question into a choice ("tea" ... "or
-    // coffee?"), so anything else is drafted again; the early tiles stay on screen meanwhile.
-    // The kind it is read as must be the same too (see `draftKey`).
+    // A few more words can turn a yes-or-no question into a choice ("tea" … "or coffee?").
     let target = Self.draftKey(trimmed)
     let draftedEarly = pregeneratedFor == target
     let draftingNow = isThinking && inFlightFor == target
@@ -291,9 +274,8 @@ final class ConversationViewModel: ObservableObject {
     suggest(direction: nil)
   }
 
-  /// The user took a photo to talk about. Always a cloud request: the on-device model cannot
-  /// see images. The description that comes back is kept as text, so everything after it can
-  /// run on-device again.
+  /// Drafts replies about a photo, always in the cloud since the on-device model cannot see
+  /// images. The description is kept as text, so later requests can run on the device.
   func lookAt(_ image: UIImage) {
     generation += 1
     let ticket = generation
@@ -346,15 +328,13 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  /// The user asked for a fresh set: one of each kind again, or, while a hint is set, four
-  /// other sentences built on the same words. Having seen the on-device draft and turned it
-  /// down, the user is asking for a second opinion, so the cloud model is asked first.
+  /// Asks for a fresh set: one of each kind, or four other sentences on the same hint. The
+  /// user has turned the draft down, so the cloud model is asked first for a second opinion.
   func regenerate() {
     suggest(direction: nil, askedForMore: true, hint: hint, askedForDifferent: true)
   }
 
-  /// The user typed a word or two of what they mean ("morning") instead of a whole sentence.
-  /// Four full replies are drafted around those words, in the context of the conversation.
+  /// Drafts four full replies around a word or two the user typed ("morning").
   func expand(_ text: String) {
     guard let cleaned = HintExpansion.clean(text) else { return }
     suggest(direction: nil, hint: cleaned)
@@ -372,8 +352,7 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  /// True while the tiles are the phrases for starting a conversation: nobody has said
-  /// anything to reply to.
+  /// Whether the tiles are conversation starters, because there is nothing to reply to.
   var showsStarters: Bool {
     lastContext == nil && hint == nil && !isThinking
   }
@@ -385,17 +364,14 @@ final class ConversationViewModel: ObservableObject {
 
   /// The user picked a tile.
   func choose(_ reply: Reply) {
-    // A sentence built on a hint sits wherever the model put it, so its slot says nothing
-    // about what kind of reply it is; it is remembered like a typed reply.
-    // The user's own earlier sentence, a reply drafted from a device-only fact, or the
-    // question written from such a reply: none of them goes into a later cloud request.
+    // A hinted sentence can sit in any slot, so it is remembered like a typed reply. Recalled
+    // replies and anything drawn from device-only facts stay out of later cloud requests.
     let fromPrivateAnswer = followUp?.text == reply.text && turns.last?.staysOnDevice == true
     say(reply.text, slot: reply.role == .hinted ? nil : reply.slot,
         staysOnDevice: reply.role == .usual || repliesDrawOnPrivateFacts || fromPrivateAnswer)
   }
 
-  /// The user typed their own words: spoken as written, no model involved. Typed sentences
-  /// are also what the app learns the user's way of talking from.
+  /// Speaks typed words as written; typed sentences also teach the app the user's style.
   func speakTyped(_ text: String) {
     say(text, typed: true, staysOnDevice: true)
     style.add(text)
@@ -407,14 +383,12 @@ final class ConversationViewModel: ObservableObject {
     engine.setStyle(summary: nil)
   }
 
-  /// A saved phrase: spoken as stored, no model involved. It is said whenever the user needs
-  /// it ("I need the bathroom"), so it is not taken as their answer to whatever was said last.
+  /// Speaks a saved phrase, which is not taken as an answer to what was said last.
   func speakPhrase(_ text: String) {
     say(text, isAnswer: false, staysOnDevice: true)
   }
 
-  /// The Help button: says the help phrase without touching the conversation, so it works
-  /// at any moment and never waits for a model.
+  /// Says the help phrase at once, without touching the conversation or waiting for a model.
   func callForHelp() {
     speaker.speak(PhraseStore.helpPhrase)
   }
@@ -453,18 +427,16 @@ final class ConversationViewModel: ObservableObject {
 
   // MARK: - Speaking and learning
 
-  /// - Parameter isAnswer: false when the words are not a reply to what was said last, so
-  ///   they are neither offered again for a similar remark nor mined for facts with it.
-  /// - Parameter typed: true when the user typed the words themselves rather than picking a
-  ///   tile; only then is everything they said mined for facts.
-  /// - Parameter staysOnDevice: see `Turn.staysOnDevice`.
+  /// Speaks the words and records them as the user's turn.
+  /// - Parameters:
+  ///   - isAnswer: False for words that do not answer the last remark: not recalled or mined.
+  ///   - typed: True for typed words, the only ones mined for facts in full.
   private func say(_ text: String, slot: Int? = nil, isAnswer: Bool = true,
                    typed: Bool = false, staysOnDevice: Bool = false) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     speaker.speak(trimmed)
-    // Only what is said straight after the other person's remark answers it. A second
-    // sentence in a row is not another answer to the same remark.
+    // Only what is said straight after the other person's remark answers it.
     let answering = isAnswer && turns.last?.speaker == .partner
     #if DEBUG
       if let ended = scriptLineEnded {
@@ -473,11 +445,9 @@ final class ConversationViewModel: ObservableObject {
       }
     #endif
     let partner = answering ? lastPartnerText : nil
-    // Remember what was answered to what, so it can be offered again next time.
     if let partner { choices.record(remark: partner, reply: trimmed, slot: slot) }
     recalled = nil
-    // The exchange is over: what was offered for it must not hold back replies to the next
-    // remark (drafting can start while the other person is still talking).
+    // The exchange is over, so its tiles must not hold back drafts for the next remark.
     shown.reset()
     hint = nil
     turns.append(Turn(speaker: .user, text: trimmed, staysOnDevice: staysOnDevice))
@@ -495,12 +465,8 @@ final class ConversationViewModel: ObservableObject {
     notice = nil
     liveText = nil
     if learnsFromConversations, let partner {
-      // A tile was written by a model, so whatever it adds beyond yes ("Yes, I took it
-      // twice.") is not the user's statement; picking it only confirms what the other person
-      // asked. Typed replies are mined in full.
-      // A bare yes confirms nothing after a choice or an open question. Seen in the logs:
-      // "Yes, I want lunch at home." as a tile for "... the Mariners game on Sunday, or have
-      // lunch at home?"; kept as "Yes.", it would let either half be stored as a fact.
+      // A model wrote the tile, so picking it only confirms what was asked; typed words count
+      // in full. After a choice or an open question a bare yes confirms nothing.
       let kind = RemarkKind.classify(partner)
       let confirms = kind != .choice && kind != .open && FactParser.affirms(trimmed)
       let spoken = typed ? trimmed : (confirms ? "Yes." : "")
@@ -508,8 +474,7 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  /// True when a question back is offered after this answer: a yes-or-no question was
-  /// answered from its YES or NO tile with nods and shakes on (see `followUp`).
+  /// Whether a yes-or-no question was answered from its YES or NO tile by nod or shake.
   private func offersQuestionBack(afterSlot slot: Int?, partner: String?) -> Bool {
     guard access.isEnabled, access.method.usesFace, access.offersQuestionBack,
           let slot, slot < 2, let partner else {
@@ -518,11 +483,9 @@ final class ConversationViewModel: ObservableObject {
     return RemarkKind.classify(partner) == .yesNo
   }
 
-  /// Writes the question back now that the answer is known, while the answer is being
-  /// spoken (see `QuestionBack`; 0.4-0.5 s on the iPad). When nothing usable comes back no
-  /// question is offered: the one drafted with the replies did not know the answer ("Is the
-  /// pain still there?" after "No, I am not in pain."). Only without the on-device model is
-  /// that one offered, if it passes the same checks.
+  /// Writes the question back while the answer is being spoken (see `QuestionBack`).
+  /// The question drafted with the replies did not know the answer, so it is offered only
+  /// without an on-device model, and only if it passes the same checks.
   private func writeQuestionBack(remark: String, answer: String, drafted: Reply?) {
     let ticket = generation
     followUpTask = Task { [weak self] in
@@ -552,7 +515,6 @@ final class ConversationViewModel: ObservableObject {
     }
   }
 
-  /// The question back is no longer offered, or being written.
   private func clearFollowUp() {
     followUpTask?.cancel()
     followUpTask = nil
@@ -564,11 +526,9 @@ final class ConversationViewModel: ObservableObject {
     clearFollowUp()
   }
 
-  /// Only what the user actually chose to say is mined for facts; unchosen suggestions and
-  /// raw transcripts are never stored.
+  /// Queues what the user chose to say for fact mining; unchosen tiles and transcripts never are.
   private func remember(partner: String, spoken: String) {
-    // "No." or "Hm." can support no fact, so no model is asked; and with the cloud turned off
-    // on a device without an on-device model there is no model to ask.
+    // "No." or "Hm." supports no fact, so no model is asked.
     guard engine.canExtractFacts,
           FactParser.isWorthMining(partner: partner, spoken: spoken) else { return }
     pendingExchanges.append((partner, spoken))
@@ -576,9 +536,8 @@ final class ConversationViewModel: ObservableObject {
     scheduleMemoryWork()
   }
 
-  /// The on-device model answers one request at a time, so fact extraction must never sit in
-  /// front of reply drafting. It waits for a quiet moment, and if a reply request arrives
-  /// while it is running it is cancelled and tried again later.
+  /// Mines queued exchanges at a quiet moment. The on-device model takes one request at a
+  /// time, so a reply request cancels mining, which is tried again later.
   private func scheduleMemoryWork() {
     guard memoryTask == nil, !pendingExchanges.isEmpty else { return }
     memoryTask = Task { [weak self] in
@@ -592,25 +551,23 @@ final class ConversationViewModel: ObservableObject {
         let found = try? await self.engine.extractFacts(partner: exchange.partner,
                                                          spoken: exchange.spoken)
         if Task.isCancelled {
-          // Interrupted by a reply request: put the exchange back and wait for the next
-          // quiet moment.
+          // Interrupted by a reply request: try again at the next quiet moment.
           self.pendingExchanges.insert(exchange, at: 0)
           self.scheduleMemoryWork()
           return
         }
         if found != nil {
           let elapsed = ContinuousClock.now - started
-          self.record(.memory, source: self.engine.onDeviceAvailable ? .onDevice : .cloud,
+          // Facts are learned by the on-device model only (`ReplyEngine.canExtractFacts`).
+          self.record(.memory, source: .onDevice,
                       seconds: Double(elapsed.components.seconds)
                         + Double(elapsed.components.attoseconds) / 1e18,
-                      used: 0, withheld: 0,
-                      reason: self.engine.onDeviceAvailable ? .usual : .noOnDeviceModel)
+                      used: 0, withheld: 0, reason: .usual)
         }
         var added: [String] = []
         for fact in found ?? [] {
-          // Whatever the app learns by itself starts as device only, whether or not the
-          // model marked it private: a small model forgets the mark, and a fact must never
-          // reach the cloud because of that. The user opens a fact up in Memory.
+          // Whatever the app learns starts as device only, whether or not the model marked
+          // it private: a small model can forget the mark. The user opens a fact up in Memory.
           if let stored = self.memory.add(fact.text, tier: .deviceOnly) {
             added.append(stored.text)
           }
@@ -636,11 +593,9 @@ final class ConversationViewModel: ObservableObject {
 
   // MARK: - Suggestions
 
-  /// Drafts replies. `pendingPartner` is what the other person has said so far when they are
-  /// still talking; it is used for the draft but not yet recorded as a turn. `askedForMore`
-  /// is true only when the user asked for another set: a redraft because the other person
-  /// kept talking is not a request for something different.
-  /// `hint` is a word or two the user typed; all four replies are then built on it.
+  /// Drafts replies, from `pendingPartner` while the other person is still talking.
+  /// `askedForMore` is true only when the user asked for another set, not for a redraft
+  /// because the other person kept talking. With a `hint`, all four replies are built on it.
   private func suggest(direction: Direction?, pendingPartner: String? = nil,
                        askedForMore: Bool = false, hint: String? = nil,
                        askedForDifferent: Bool = false) {
@@ -651,15 +606,13 @@ final class ConversationViewModel: ObservableObject {
     clearFollowUp()
     // Any draft without a hint ends the hint: the tiles are the model's guesses again.
     self.hint = hint
-    // Tiles drafted while the other person was talking stay on screen while the final
-    // wording is checked, instead of flashing to spinners.
+    // Early tiles stay usable while the final wording is checked, instead of spinners.
     keepsTilesWhileThinking = preparedEarly && !replies.isEmpty && !askedForMore && hint == nil
     let kind = remarkKind(pendingPartner: pendingPartner)
     pendingRoles = hint != nil ? Array(repeating: .hinted, count: 4)
       : direction.map { Array(repeating: $0.role, count: 4) } ?? kind.roles
 
-    // If the user has answered a remark like this before, that answer is on screen at once,
-    // before any model has been asked. Asking for more means it was not wanted this time.
+    // A remembered answer to a similar remark shows at once, unless the user asked for more.
     let remark = pendingPartner ?? lastPartnerText
     if askedForMore || hint != nil {
       recalled = nil
@@ -679,11 +632,9 @@ final class ConversationViewModel: ObservableObject {
 
     let history = Array(turns.suffix(6))
     let partnerText = pendingPartner ?? lastContext?.text ?? ""
-    // A hint can name what the user wants to talk about ("Emily"), so it counts when picking
-    // the remembered facts to offer the model.
+    // A hint can name a topic ("Emily"), so it counts when picking facts.
     let facts = memory.relevant(to: [partnerText, hint ?? ""].joined(separator: " "))
-    // Until the draft is back and says what it was made from, assume the most: a tile can
-    // be picked while the rest are still being written.
+    // Assume the worst until the draft is back: a tile can be picked while others are written.
     let mayDrawOnPrivateFacts = facts.contains { $0.tier == .deviceOnly }
     repliesDrawOnPrivateFacts = keepsTilesWhileThinking
       ? repliesDrawOnPrivateFacts || mayDrawOnPrivateFacts : mayDrawOnPrivateFacts
@@ -697,16 +648,14 @@ final class ConversationViewModel: ObservableObject {
           direction: direction, hint: hint, askedForDifferent: askedForDifferent,
           facts: facts, avoid: avoid
         ) { [weak self] partial in
-          // Tiles appear one by one as the model writes them.
           guard let self, ticket == self.generation else { return }
           self.keepsTilesWhileThinking = false
           self.replies = ChoiceRecall.merge(recalled: self.recalled, with: partial)
         }
         guard ticket == generation else { return }
         replies = ChoiceRecall.merge(recalled: recalled, with: suggestion.replies)
-        // Only what a model wrote is remembered as shown. A recalled reply is the user's own
-        // earlier sentence, and "shown" replies are named in the next request for different
-        // ones, which goes to the cloud first.
+        // Shown replies are named in the next cloud request for different ones, so a recalled
+        // reply, the user's own sentence, is left out.
         shown.record(suggestion.replies.map(\.text), askedForMore: askedForMore)
         source = suggestion.source
         seconds = suggestion.seconds
@@ -751,8 +700,7 @@ final class ConversationViewModel: ObservableObject {
     if activity.count > 60 { activity.removeLast(activity.count - 60) }
   }
 
-  /// What kind of remark is being answered: decided from the other person's words, or from
-  /// the fact that the user is talking about a photo.
+  /// The kind of remark being answered, from the other person's words or a photo.
   private func remarkKind(pendingPartner: String?) -> RemarkKind {
     if let pendingPartner { return RemarkKind.classify(pendingPartner) }
     guard let context = lastContext else { return .statement }
@@ -778,11 +726,11 @@ final class ConversationViewModel: ObservableObject {
   #if DEBUG
     /// When the scripted other person finished the line being answered.
     var scriptLineEnded: ContinuousClock.Instant?
-    /// A live test session: what was heard is printed, for reading back afterwards.
+    /// Whether a `-live` session prints what is heard.
     var logsLiveSession = false
 
-    /// Canned screens for design review, shown without calling any model. Launch the app
-    /// with `-snapshot <name>`; the content is fictional.
+    /// Shows a canned, fictional screen for design review without calling any model. Started
+    /// with `-snapshot <name>`.
     func loadSnapshot(_ name: String) {
       let question = "Emily called. Do you want to go to the Mariners game on Sunday, or have lunch at home?"
       let drafted = [
@@ -868,7 +816,6 @@ final class ConversationViewModel: ObservableObject {
         source = .onDevice
         seconds = 0.8
       case "nod":
-        // A yes-or-no question being answered with a nod: the YES reply is counting down.
         turns = [Turn(speaker: .partner, text: "Did you take your medicine?")]
         replies = [
           Reply(text: "Yes, I took it.", role: .yes, slot: 0),
@@ -923,10 +870,8 @@ final class ConversationViewModel: ObservableObject {
       .split(separator: " ").joined(separator: " ")
   }
 
-  /// What a draft is remembered under. Tiles drafted while the other person was talking are
-  /// kept only if the final wording and the kind it is read as are both unchanged: "You took
-  /// your medicine" is a statement until the question mark arrives, and "You took your
-  /// medicine?" has the same letters.
+  /// What a draft is remembered under: the wording without punctuation, and the kind it is
+  /// read as, since "You took your medicine" is a statement until the question mark arrives.
   private static func draftKey(_ text: String) -> String {
     normalized(text) + "|" + RemarkKind.classify(text).rawValue
   }

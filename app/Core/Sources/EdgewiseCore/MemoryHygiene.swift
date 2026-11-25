@@ -1,33 +1,24 @@
 import Foundation
 
 /// Decides how a new fact sits with the facts already stored, so memory does not keep two
-/// versions of one fact ("Has a brother named Tom." and "Has a brother, Tom.") or two facts
-/// that contradict each other ("Likes fish." and "Does not like fish anymore.").
+/// versions of one fact or two facts that contradict each other.
 ///
-/// What the user typed in Memory or onboarding is never removed or overridden by a fact the
-/// app learned by itself. Only learned facts give way to newer ones, or are dropped when the
-/// store is full.
+/// What the user typed is never removed or overridden by a fact the app learned by itself.
 public enum MemoryHygiene {
   public enum Relation: Equatable, Sendable {
     /// The same content words: "Has a brother, Tom." and "Has a brother named Tom."
     case same
-    /// Says nothing the old fact does not: "Has a brother." against "Has a brother named
-    /// Tom."
+    /// Says nothing the old fact does not.
     case covered
-    /// Says everything the old fact does and more: "Has a brother named Tom who lives in
-    /// Boston." against "Has a brother named Tom."
+    /// Says everything the old fact does and more.
     case extends
-    /// Cannot both be true: "Does not like fish anymore." against "Likes fish.", "Prefers
-    /// coffee over tea." against "Prefers tea over coffee."
+    /// Cannot both be true: "Does not like fish anymore." against "Likes fish."
     case contradicts
     case unrelated
   }
 
-  /// How a new fact relates to an old one, by their content words.
-  ///
-  /// Different names are different people ("Has a brother named Tim." is unrelated to "Has a
-  /// brother named Tom."), and a comparison never covers or extends a simpler fact: "Likes
-  /// coffee." is not said by "Prefers tea over coffee.".
+  /// How a new fact relates to an old one, by their content words. Different names are
+  /// different people, and a comparison never covers or extends a simpler fact.
   public static func relation(of new: String, to old: String) -> Relation {
     let new = Key(new)
     let old = Key(old)
@@ -59,21 +50,13 @@ public enum MemoryHygiene {
 
   /// The facts after adding one, or the same facts and nil when it should not be stored.
   ///
-  /// - Nothing is added when a stored fact already says it (`same` or `covered`), or is
-  ///   the same sentence word for word.
-  /// - A learned fact never displaces a typed one: when it contradicts something the user
-  ///   typed, it is not stored. When the user types "Name is Sam." in onboarding and the
-  ///   store later fills with learned facts, "Name is Sam." stays.
-  /// - A learned fact that the new one contradicts is replaced; a learned device-only fact
-  ///   that the new one extends is replaced. A shareable fact is kept, so a fact the user
-  ///   allowed to the cloud does not silently become one that stays on the device.
-  /// - When the store is full the oldest learned fact is dropped. If every fact was typed, a
-  ///   learned one is not stored, and a typed one takes the place of the oldest.
+  /// - Nothing is added when a stored fact already says it.
+  /// - A learned fact the new one contradicts is replaced, and so is a learned device-only
+  ///   fact it extends; a shareable one is kept so it does not silently become device-only.
+  /// - When the store is full the oldest learned fact is dropped; if every fact was typed, a
+  ///   typed one replaces the oldest and a learned one is not stored.
   ///
-  /// - Parameters:
-  ///   - learned: true for a fact the app picked out of a conversation, false for one the
-  ///     user typed.
-  ///   - learnedIDs: the stored facts the app learned by itself; every other one was typed.
+  /// - Parameter learnedIDs: The stored facts the app learned; every other one was typed.
   public static func adding(_ text: String, tier: PrivacyTier, learned: Bool,
                             to facts: [MemoryFact], learnedIDs: Set<UUID>,
                             limit: Int = 200) -> Outcome {
@@ -122,10 +105,8 @@ public enum MemoryHygiene {
       }
       negated = words.contains(where: isNegation)
       comparative = words.contains(where: MemoryHygiene.comparatives.contains)
-      // "brother" and "brothers" meet, "Emily's" and "Emily" meet. Nothing else is cut:
-      // "Michael" and "Michelle", "grandson" and "granddaughter", "cooking" and "cookies"
-      // are different things, and a fact the user typed about one must not be dropped as
-      // already said, or a learned one replaced, because of the other.
+      // Only plurals and possessives are folded: cutting more would join different things,
+      // such as "grandson" and "granddaughter".
       stems = words
         .filter { !isNegation($0) && !MemoryHygiene.comparatives.contains($0) }
         .filter { !MemoryHygiene.fillers.contains($0) }
@@ -139,12 +120,10 @@ public enum MemoryHygiene {
     "hates", "hate", "dislikes", "dislike",
   ]
 
-  /// "Prefers tea over coffee." and "Prefers coffee over tea." share every word; only their
-  /// order tells them apart.
+  /// Words that make a fact a comparison, whose word order matters ("tea over coffee").
   private static let comparatives: Set<String> = ["over", "than", "instead", "rather"]
 
-  /// Words that do not change what a fact says about the user. Liking words are here too:
-  /// "Loves fish." says the same as "Likes fish.".
+  /// Words that do not change what a fact says about the user, liking words among them.
   private static let fillers: Set<String> = [
     "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "who", "that",
     "which", "is", "are", "was", "has", "have", "had", "named", "name", "called", "very",

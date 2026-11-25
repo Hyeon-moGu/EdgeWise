@@ -1,9 +1,10 @@
 import Foundation
 
-/// Face readings recorded on a device (debug builds launched with `-recordface`), so real
-/// movements can be run through the recognisers on a Mac. One line per reading:
-/// `time,pitch,yaw,tracked`, angles in radians, tracked as 1 or 0. Recordings made before
-/// 2026-11-25 have a fifth column before the last; it is skipped.
+/// Face readings recorded on a device, so real movements can be run through the recognisers.
+///
+/// Debug builds launched with `-recordface` write one line per reading:
+/// `time,pitch,yaw,tracked`, angles in radians, tracked as 1 or 0. Extra columns before the
+/// last are skipped.
 public enum FaceRecording {
   public static func parse(_ text: String) -> [FaceSample] {
     text.split(whereSeparator: \.isNewline).compactMap { line in
@@ -44,8 +45,7 @@ public enum FaceRecording {
                    yawRange: range(seen.map(\.yaw)))
   }
 
-  /// The nods and shakes the recogniser finds at a given threshold, with when they happened
-  /// (seconds from the start of the recording).
+  /// Returns the nods and shakes found at a threshold, timed in seconds from the start.
   public static func headGestures(in samples: [FaceSample], thresholdDegrees: Double)
     -> [(time: Double, gesture: HeadGestureRecognizer.Gesture)] {
     guard let start = samples.first?.time else { return [] }

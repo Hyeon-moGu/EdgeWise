@@ -22,17 +22,16 @@ public struct PastChoice: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
-/// Learning from what the user picks. When someone says something close to a remark the user
-/// has answered before, that answer comes back at once as a tile: no model is involved, so it
-/// is instant, works offline, and is in the user's own proven words. The more the app is
-/// used, the more of everyday conversation it covers this way.
+/// Offers again what the user said to a similar remark before.
+///
+/// The earlier answer comes back at once as a tile: no model is involved, so it is instant,
+/// needs no network, and is in the user's own words.
 public enum ChoiceRecall {
   /// Two remarks this alike (0 to 1) count as the same kind of moment.
   public static let threshold = 0.5
 
-  /// How alike two remarks are, by the words that carry their meaning. Everyday verbs and
-  /// question words count for half, so "go to the game" and "go to the store" stay apart
-  /// while "want for dinner" and "like for dinner" come together.
+  /// How alike two remarks are, by the words that carry their meaning; everyday verbs and
+  /// question words count for half.
   public static func similarity(_ first: String, _ second: String) -> Double {
     let a = weights(first)
     let b = weights(second)
@@ -47,27 +46,13 @@ public enum ChoiceRecall {
     return total > 0 ? shared / total : 0
   }
 
-  /// The earlier reply that best fits this remark, or nil. The remark must be of the same
-  /// kind (a yes/no answer is never offered for an open question).
+  /// The earlier reply that best fits this remark, or nil.
   ///
-  /// A yes or a no to a yes-or-no question is never brought back. The answer to "Did you
-  /// take your medicine?" is today's answer, and the yes and no tiles are there at once
-  /// anyway; brought back, "Yes, I took it after lunch." sat in the yes place under "Did you
-  /// take your medicine this morning?", where a nod would have said it (seen on the iPad,
-  /// 2026-11-25).
-  ///
-  /// What comes back is put in front of the user as their own words, first in line for a
-  /// nod, so it has to be a habit and it has to fit:
-  /// - A reply picked from a tile comes back once it was picked twice. One pick can be a
-  ///   slip, and on the iPad a slip came back for days ("Yes, I want more tea." under "What
-  ///   would you like to watch tonight?"). A sentence the user typed comes back at once:
-  ///   typing is deliberate.
-  /// - Never for a statement: "Emily is not coming on Sunday." is close in words to "Emily
-  ///   is coming over on Sunday." and "I am happy about it." answers only one of them.
-  /// - Both remarks say "not" or neither does, and neither is about something the other
-  ///   does not mention: "watch tonight" and "eat tonight" share most words and no answer.
-  /// - A reply that opens with yes or no was written for a yes-or-no question and is not
-  ///   brought back under another kind.
+  /// What comes back is first in line for a nod, so it has to be a habit and it has to fit:
+  /// - A yes or a no to a yes-or-no question never comes back: it was true for that day.
+  /// - A reply picked from a tile comes back once picked twice, since one pick can be a slip.
+  /// - Never for a statement; otherwise both remarks must be of the same kind, agree on "not"
+  ///   and be about the same things ("watch tonight" and "eat tonight" share no answer).
   public static func recall(for remark: String, in choices: [PastChoice]) -> PastChoice? {
     let kind = RemarkKind.classify(remark)
     guard kind != .statement else { return nil }
@@ -127,15 +112,14 @@ public enum ChoiceRecall {
     return result
   }
 
-  /// True for a reply picked from the yes or the no tile of a yes-or-no question.
+  /// Whether a reply was picked from the yes or the no tile of a yes-or-no question.
   static func isYesOrNoAnswer(slot: Int?, to remark: String) -> Bool {
     guard let slot, slot < 2 else { return false }
     return RemarkKind.classify(remark) == .yesNo
   }
 
-  /// Puts the recalled reply in its slot among the model's replies (see `tile(for:)` for
-  /// which slot that is). A model reply with the same wording or in the same slot gives way
-  /// to it.
+  /// Puts the recalled reply in its slot among the model's replies; a model reply with the
+  /// same wording or in the same slot gives way to it.
   public static func merge(recalled: Reply?, with model: [Reply]) -> [Reply] {
     guard let recalled else { return model }
     let key = ReplyParser.normalized(recalled.text)
@@ -146,10 +130,8 @@ public enum ChoiceRecall {
     return result.sorted { ($0.slot ?? 0) < ($1.slot ?? 0) }
   }
 
-  /// The tile for a recalled choice. A reply picked from a tile goes back where it was picked
-  /// from. A typed reply has no slot of its own: for a yes/no question or a choice the first
-  /// two slots mean one side or the other, so it goes in the last slot ("something else");
-  /// otherwise it goes first.
+  /// The tile for a recalled choice, in the slot it was picked from. A typed reply goes first,
+  /// or last after a yes-or-no question or a choice, whose first slots each mean one side.
   public static func tile(for choice: PastChoice) -> Reply {
     Reply(text: choice.reply, role: .usual, slot: choice.slot ?? typedSlot(for: choice.remark))
   }
@@ -170,8 +152,7 @@ public enum ChoiceRecall {
     return words.contains { ["not", "never", "no"].contains($0) || $0.hasSuffix("n't") }
   }
 
-  /// True when the words that carry each remark's subject are all found in the other one,
-  /// whichever is longer: "Tea or coffee?" and "Do you want tea or coffee this morning?".
+  /// Whether the words that carry one remark's subject are all in the other.
   private static func sameSubject(_ first: String, _ second: String) -> Bool {
     func subject(_ text: String) -> Set<String> {
       Set(weights(text).filter { $0.value >= 1 }.keys)

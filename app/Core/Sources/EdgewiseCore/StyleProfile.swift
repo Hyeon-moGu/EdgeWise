@@ -1,8 +1,9 @@
 import Foundation
 
-/// Describes how the user talks, from sentences they typed themselves, so drafted replies
-/// can sound like them. Only typed sentences count: replies picked from the model's own
-/// suggestions would just teach the model its own habits back.
+/// Describes how the user talks, so drafted replies can sound like them.
+///
+/// Only sentences the user typed count: replies picked from the model's own suggestions
+/// would just teach the model its own habits back.
 public enum StyleProfile {
   /// Fewer samples than this say too little to describe anyone.
   public static let minimumSamples = 5

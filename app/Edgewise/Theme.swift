@@ -6,24 +6,21 @@ enum Theme {
   static let background = Color(.systemGroupedBackground)
   static let card = Color(.secondarySystemGroupedBackground)
   static let tileRadius: CGFloat = 30
-  /// The Help button and the listening indicator.
+  /// Kept for Help alone, so red always means Help.
   static let alert = Color(red: 0.86, green: 0.18, blue: 0.24)
   /// The scanning highlight: a colour no tile uses, so it reads as "the cursor".
   static let scan = Color(red: 0.98, green: 0.62, blue: 0.04)
   /// The outline of a plain tile or button.
   static let outline = Color(.systemGray3)
 
-  /// True for the roles whose colour carries meaning: green yes and red no are a convention a
-  /// partner can point to ("the green one"). Every other tile is a plain card, so colour
-  /// keeps meaning something.
+  /// Whether a role's tile is coloured: only yes and no, a convention a partner can point to
+  /// ("the green one"). Every other tile is a plain card, so colour keeps its meaning.
   static func isColoured(_ role: SlotRole?) -> Bool {
     role == .yes || role == .no
   }
 
-  /// One colour per role, used for the tile's tint and badge everywhere. Each has a darker
-  /// value for light backgrounds and a lighter one for dark, so labels stay readable in both.
-  /// Questions are always blue and the way out is always purple; the first two slots take
-  /// their colour from what they mean for this kind of remark.
+  /// The colour of a role: darker on light backgrounds and lighter on dark, so labels stay
+  /// readable in both.
   static func tint(for role: SlotRole?) -> Color {
     Color(uiColor: UIColor { traits in
       let dark = traits.userInterfaceStyle == .dark

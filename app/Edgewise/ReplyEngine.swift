@@ -7,10 +7,8 @@ struct Suggestion {
   let replies: [Reply]
   let source: ReplySource
   let seconds: Double
-  /// Device-only facts that were relevant but left out because the request could reach the
-  /// cloud.
+  /// Relevant device-only facts left out because the request could reach the cloud.
   let withheldFacts: Int
-  /// Remembered facts that were in the request.
   let factsUsed: Int
   /// Why the replies came from `source`.
   let reason: RouteReason
@@ -19,60 +17,49 @@ struct Suggestion {
   var drawsOnPrivateFacts = false
   /// What the model wrote, before any check; for the debug evaluation.
   var rawText = ""
-  /// The facts that were in the request; for the debug evaluation.
   var sentFacts: [String] = []
 }
 
 /// Drafts replies through Firebase AI Logic, on-device first.
 ///
-/// Every remark gets a request of its own, carrying the last few lines of the conversation.
-/// An earlier design kept one model session for the whole conversation; measured on iPadOS
-/// 27, a long session drifted into earlier topics ("Should I open the window a little?" got
-/// "Yes, I need more tea." after a question about tea), while a fresh request took about as
-/// long (about 1.5 s for four lines).
+/// Each remark gets a fresh session with only the last few lines of the conversation: a
+/// session kept for a whole conversation drifts back into earlier topics.
 ///
-/// Where each request runs is decided by `RoutePlan`, and what it carries by `DraftPrompt`
-/// (both in EdgewiseCore, with tests):
-/// - An ordinary draft: Firebase's `HybridModel`, the on-device Apple model first and Gemini
-///   if the device cannot answer. With a device-only fact relevant, the on-device model alone.
-/// - "Different replies" or a hint: the user has said the on-device draft is not what they
-///   mean, so Gemini is asked first, through `HybridModel` with the device behind it.
-/// - A request that may reach Gemini never carries a device-only fact; those left out are
-///   counted, so the screen can say so.
-/// - The user can turn the cloud off (`cloudAllowed`); then nothing goes to Gemini.
+/// `RoutePlan` decides where a request runs and `DraftPrompt` what it carries:
+/// - An ordinary draft: `HybridModel`, on-device Apple model first, Gemini behind it. With a
+///   device-only fact relevant, the on-device model alone.
+/// - After "Different replies" or a hint: Gemini first, the on-device model behind it, since
+///   the user has said the on-device draft is not what they mean.
+/// - A request that may reach Gemini never carries a device-only fact.
+/// - With the cloud turned off (`cloudAllowed`), nothing goes to Gemini.
 ///
-/// Replies are streamed as four numbered lines and parsed as they arrive: structured output
-/// on-device took 4 to 14 s on an M1 iPad, plain text about one.
+/// Replies stream as four numbered plain-text lines, parsed as they arrive so tiles appear
+/// early; structured output is far slower on the device.
 final class ReplyEngine: @unchecked Sendable {
   private lazy var ai = FirebaseAI.firebaseAI(backend: .googleAI())
 
-  /// Serializes every model request: a session answers one prompt at a time, and the
-  /// on-device model slows to a crawl when two requests compete.
+  /// Serializes model requests: the on-device model slows to a crawl when two compete.
   private let gate = SerialGate()
 
-  // How the user talks, learned from sentences they typed. Set from the main actor and read
-  // inside the gate, so it sits behind a lock.
+  // Set on the main actor and read inside the gate, hence the lock.
   private let styleLock = NSLock()
   private var styleSummary: String?
 
-  /// - Parameter summary: habits only, no quoted words; goes into the instructions of every
-  ///   request, whichever model runs it. The typed sentences themselves are not sent to any
-  ///   model (see `DraftPrompt`).
+  /// Sets how the user talks: habits only, no quoted words, sent with every request to either
+  /// model. The sentences the user typed are never sent.
   func setStyle(summary: String?) {
     styleLock.withLock { styleSummary = summary }
   }
 
   private static let minimumUsableReplies = 2
 
-  // Switches for the debug runs. In a release build they are constants, so nothing can
-  // turn on printing of what the models wrote.
+  // Debug switches; constants in release, so nothing can print what the models wrote.
   #if DEBUG
     /// Set by the debug self-test, which only uses fictional lines.
     static var logsRawOutput = false
-    /// Debug self-test with `-hintdevice`: draft hints on the device first, to compare.
+    /// Set by `-hintdevice`: draft hints on the device first, for comparison.
     static var hintsStayOnDevice = false
-    /// Debug evaluation with `-trialwording`: ask with `RemarkKind.trialSlotMeanings`, to
-    /// compare the two wordings.
+    /// Set by `-trialwording`: ask with `RemarkKind.trialSlotMeanings`, for comparison.
     static var usesTrialWording = false
   #else
     static let logsRawOutput = false
@@ -80,10 +67,8 @@ final class ReplyEngine: @unchecked Sendable {
     static let usesTrialWording = false
   #endif
 
-  /// How long a reply request may wait for Gemini to send anything before the on-device model
-  /// takes over. Measured cloud drafts took 1.6 to 5.0 s, and 12.5 s once at the start of a
-  /// run (see `prepare()`). The SDK applies it to the connection, so it limits silence, not
-  /// the whole answer; `cloudStepLimit` limits the whole answer.
+  /// How long Gemini may stay silent before the on-device model takes over. It limits
+  /// silence, not the whole answer; `cloudStepLimit` does that.
   private static let cloudReplyTimeout: TimeInterval = 6
   private static let cloudPhotoTimeout: TimeInterval = 20
   /// The longest a step that asks the cloud first may take in all, device fallback included.
@@ -105,15 +90,13 @@ final class ReplyEngine: @unchecked Sendable {
   /// UserDefaults key for the user's "Use the cloud model" switch (on unless turned off).
   static let cloudKey = "allowCloud"
 
-  /// False when the user has turned the cloud model off. Then nothing is sent to Gemini:
-  /// no fallback draft, no photo, no fact extraction.
+  /// False when the user has turned the cloud off; then nothing at all is sent to Gemini.
   var cloudAllowed: Bool {
     UserDefaults.standard.object(forKey: Self.cloudKey) as? Bool ?? true
   }
 
-  /// Learning facts from what the user says needs the on-device model. Without it the user's
-  /// own sentences would have to go to the cloud to be read, and what is learned from them
-  /// is exactly what the app promises to keep on the device.
+  /// Facts are learned on the device only: what is learned from the user's own sentences is
+  /// what the app promises to keep there.
   var canExtractFacts: Bool { onDeviceAvailable }
 
   // MARK: - Instructions
@@ -131,18 +114,7 @@ final class ReplyEngine: @unchecked Sendable {
     AppConfig.shared.replyInstructions ?? defaultConversationInstructions
   }
 
-  /// Restated at the end of every turn. Measured on the on-device model: with the format only
-  /// in the instructions it drifted into echoing the other person; with one line per turn it
-  /// kept the four numbered lines every time.
-  ///
-  /// On iPadOS 27 the model shrank its replies to one or two words ("Yes.", "Good.") once
-  /// the format line no longer asked for sentences, so the length is restated here too.
-  ///
-  /// The remark being answered is quoted in it too: after a question the user left
-  /// unanswered (tea or coffee), the model answered the next one ("Should I open the window
-  /// a little?") with "Yes, I need more tea."
-  /// A short code for the wording of every request, so two evaluation runs can be told apart
-  /// when the wording changed (FNV-1a, stable across launches unlike `hashValue`).
+  /// A stable FNV-1a code for the wording of every request, to tell evaluation runs apart.
   static var requestFingerprint: String {
     let kinds: [RemarkKind] = [.yesNo, .choice, .open, .statement, .scene]
     let parts = [conversationInstructions, memoryInstructions,
@@ -157,6 +129,8 @@ final class ReplyEngine: @unchecked Sendable {
     return String(hash, radix: 16)
   }
 
+  /// The format line closing every request, quoting the remark: without it the on-device
+  /// model echoes the other person, answers in one word or answers an earlier question.
   private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
     let meanings = usesTrialWording ? kind.trialSlotMeanings : kind.slotMeanings
     return "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(meanings) \(sentenceRule)"
@@ -185,10 +159,8 @@ final class ReplyEngine: @unchecked Sendable {
 
   // MARK: - Warming up
 
-  /// Loads the on-device model ahead of the first request with a tiny one, so the first
-  /// real reply does not wait for it. When the cloud is allowed, Gemini is woken the same way
-  /// with a request that carries nothing from the conversation: the first cloud call of a run
-  /// was measured at 5.0 and 12.5 s, against about 2 s after that.
+  /// Warms both models with tiny requests so the first real reply does not wait; the cloud
+  /// one carries nothing from the conversation.
   func prepare() async {
     if cloudAllowed {
       Task.detached { [self] in
@@ -199,7 +171,6 @@ final class ReplyEngine: @unchecked Sendable {
           _ = try await session.respond(to: "Reply with the single word: ready")
           print("[ReplyEngine] cloud model ready: \(String(format: "%.1f", Self.elapsed(since: start))) s")
         } catch {
-          // Said as it is: "ready" after a 20 s time-out hid a cloud that was not answering.
           print("[ReplyEngine] cloud model not reached after \(String(format: "%.1f", Self.elapsed(since: start))) s: \(String(describing: error).prefix(120))")
         }
       }
@@ -221,19 +192,13 @@ final class ReplyEngine: @unchecked Sendable {
 
   // MARK: - Reply suggestions
 
-  /// Drafts four replies to the latest turn. `onPartial` is called with the replies finished
-  /// so far while the answer is still streaming.
+  /// Drafts four replies to the latest turn, calling `onPartial` with those finished so far.
   ///
   /// - Parameters:
-  ///   - history: the committed turns, oldest first; the last few are sent.
-  ///   - pendingPartner: what the other person has said so far, if they are still talking.
-  ///   - kind: the kind of remark being answered, which decides what each slot holds.
-  ///   - direction: nil for the usual four slots, or the single kind the user asked for.
-  ///   - hint: a word or two the user typed for what they mean; all four replies are then
-  ///     built on it (see `HintExpansion`).
-  ///   - askedForDifferent: the user chose "Different replies" after seeing a draft.
-  ///   - facts: remembered facts relevant to this turn.
-  ///   - avoid: replies already shown for this turn.
+  ///   - pendingPartner: What the other person has said so far, if they are still talking.
+  ///   - direction: The single kind of reply the user asked for, or nil for the usual slots.
+  ///   - hint: Words the user typed for what they mean; every reply is built on them.
+  ///   - avoid: Replies already shown for this turn.
   func suggest(history: [Turn], pendingPartner: String?, kind: RemarkKind,
                direction: Direction?, hint: String? = nil, askedForDifferent: Bool = false,
                facts: [MemoryFact], avoid: [String],
@@ -247,8 +212,8 @@ final class ReplyEngine: @unchecked Sendable {
       if let hint {
         roles = Array(repeating: .hinted, count: 4)
         reminder = HintExpansion.request(for: hint, answering: remark)
-        // Only notes about what the hint names: measured, notes placed just before the
-        // request pulled every sentence towards them and away from the question.
+        // Only facts about what the hint names: facts placed just before the request pull
+        // every sentence towards them and away from the question.
         requestFacts = FactRanker.relevant(to: hint, in: facts, limit: 2)
       } else {
         roles = direction.map { Array(repeating: $0.role, count: 4) } ?? kind.roles
@@ -268,8 +233,7 @@ final class ReplyEngine: @unchecked Sendable {
       ) else { throw EngineError.cloudOff }
 
       for step in plan.steps {
-        // A request that was cancelled (the other person kept talking, so a newer draft has
-        // replaced this one) must not go on to another model.
+        // A cancelled request (a newer draft replaced it) must not go on to another model.
         try Task.checkCancellation()
         do {
           let limit = step == .cloudThenDevice || step == .cloud ? Self.cloudStepLimit : nil
@@ -299,9 +263,8 @@ final class ReplyEngine: @unchecked Sendable {
     }
   }
 
-  /// Runs `operation`, giving up with `EngineError.timedOut` after `limit`. A slow trickle
-  /// from the cloud resets the SDK's own time limit with every piece, so this one counts from
-  /// the start.
+  /// Runs `operation`, throwing `EngineError.timedOut` once `limit` has passed since the
+  /// start; the SDK's own limit restarts with every streamed piece.
   private static func within<T: Sendable>(_ limit: Duration?,
                                           _ operation: @escaping @Sendable () async throws -> T)
     async throws -> T {
@@ -318,8 +281,7 @@ final class ReplyEngine: @unchecked Sendable {
     }
   }
 
-  /// One self-contained request, streamed as four numbered lines. Its text comes from
-  /// `DraftPrompt`, which leaves out what must not reach the cloud.
+  /// Sends one request to the models `step` allows and parses the answer as it streams.
   private func draft(_ request: DraftRequest, step: RoutePlan.Step, plan: RoutePlan,
                      roles: [SlotRole], remark: String?, hint: String?,
                      onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
@@ -354,14 +316,12 @@ final class ReplyEngine: @unchecked Sendable {
         await onPartial(shown)
       }
     }
-    // When the request is cancelled the stream simply ends instead of throwing. Without this
-    // check the half-written answer would be read as "the model declined", and another model
-    // asked for a draft nobody was waiting for any more.
+    // A cancelled stream ends instead of throwing. Without this check the half-written answer
+    // would count as declined, and another model would be asked for a draft nobody awaits.
     try Task.checkCancellation()
     let source: ReplySource = step == .device ? .onDevice : Self.source(of: version)
     if Self.logsRawOutput {
-      // Which remembered facts went with the request: an odd reply is often one of these
-      // pushed into an answer it has nothing to do with.
+      // An odd reply is often a sent fact pushed into an answer it has nothing to do with.
       let sent = DraftPrompt.facts(request, for: step).map(\.text)
       if !sent.isEmpty { print("[ReplyEngine] facts sent: \(sent.joined(separator: " | "))") }
       print("[ReplyEngine] raw\(hint == nil ? "" : " hint"): \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
@@ -372,9 +332,8 @@ final class ReplyEngine: @unchecked Sendable {
     return (Self.finished(parsed, roles: roles, hint: hint), source, text)
   }
 
-  /// The replies to show once the model has finished. For a hint: the ones built on it, and
-  /// no stand-ins, since "Yes." is not what the user typed towards. Otherwise a slot the
-  /// model left unusable gets a plain stand-in, so four tiles can still be shown.
+  /// The replies to show once the model has finished: for a hint only those built on it;
+  /// otherwise every slot, with a plain stand-in where the model's line was unusable.
   private static func finished(_ parsed: [Reply], roles: [SlotRole], hint: String?) -> [Reply] {
     if let hint { return HintExpansion.built(on: hint, from: parsed, complete: true) }
     return ReplyParser.filling(parsed, roles: roles)
@@ -382,9 +341,8 @@ final class ReplyEngine: @unchecked Sendable {
 
   // MARK: - Photo (cloud only)
 
-  /// Describes a photo and drafts things to say about it. The on-device model cannot take
-  /// images, so this always goes to the cloud; no remembered facts are sent with the photo.
-  /// The returned description is plain text, so the conversation can carry on on-device.
+  /// Describes a photo and drafts things to say about it, always in the cloud since the
+  /// on-device model cannot take images; no remembered facts go with the photo.
   func suggest(about image: UIImage, history: [Turn]) async throws
     -> (scene: String, suggestion: Suggestion) {
     guard cloudAllowed else { throw EngineError.cloudOff }
@@ -424,8 +382,7 @@ final class ReplyEngine: @unchecked Sendable {
     return (scene, suggestion)
   }
 
-  /// Keeps the upload small: a 768-point JPEG is plenty for describing a scene, and a full
-  /// camera photo would take seconds longer to send.
+  /// Shrinks the photo to a small JPEG: plenty for describing a scene, and quick to send.
   private static func jpegPart(_ image: UIImage, maxSide: CGFloat = 768) -> InlineDataPart {
     let size = image.size
     let scale = min(1, maxSide / max(size.width, size.height, 1))
@@ -442,8 +399,7 @@ final class ReplyEngine: @unchecked Sendable {
 
   // MARK: - Memory extraction
 
-  /// Pulls durable facts out of one exchange, on the device only. A device without the
-  /// on-device model learns nothing (see `canExtractFacts`).
+  /// Pulls durable facts out of one exchange, on the device only (see `canExtractFacts`).
   func extractFacts(partner: String, spoken: String) async throws -> [FactParser.FoundFact] {
     try await gate.enqueue { [self] in
       guard canExtractFacts else { return [] }
@@ -457,19 +413,16 @@ final class ReplyEngine: @unchecked Sendable {
       if Self.logsRawOutput {
         print("[ReplyEngine] raw facts: \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
       }
-      // A small model sometimes makes a fact up. Keep only facts whose words appear in what
-      // the user said, or in what the other person said when the user agreed with it; and
-      // of those that rest on a yes alone, only the kinds that last.
+      // A small model sometimes makes a fact up, so only facts grounded in what was said are
+      // kept; of those resting on a yes alone, only the kinds that last.
       return FactParser.kept(FactParser.parse(text), partner: partner, spoken: spoken)
     }
   }
 
   // MARK: - Question back
 
-  /// One question to offer after a yes-or-no answer, written now that the answer is known
-  /// (see `QuestionBack`). On the device only: the answer can name a fact that stays on the
-  /// iPad, and without the model the question drafted with the replies is used instead. Nil
-  /// when nothing usable came back.
+  /// Writes a question to offer after a yes-or-no answer, or nil. On the device only, since
+  /// the answer can name a fact that stays on the device.
   func questionBack(remark: String, answer: String) async throws -> String? {
     guard onDeviceAvailable else { return nil }
     return try await gate.enqueue { [self] in
@@ -494,8 +447,7 @@ final class ReplyEngine: @unchecked Sendable {
                                    guardrails: .permissiveContentTransformations)
   }
 
-  /// Gemini, named by Remote Config. The time limit makes a stalled cloud request fail, so
-  /// `HybridModel` can move to the device instead of leaving the user waiting.
+  /// Gemini, named by Remote Config; the timeout lets `HybridModel` fall back to the device.
   private func cloudModel(timeout: TimeInterval = ReplyEngine.cloudReplyTimeout) -> GeminiModel {
     ai.geminiModel(name: AppConfig.shared.cloudModelName,
                    requestOptions: RequestOptions(timeout: timeout))

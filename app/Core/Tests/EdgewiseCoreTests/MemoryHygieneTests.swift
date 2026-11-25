@@ -50,8 +50,7 @@ final class MemoryHygieneTests: XCTestCase {
   }
 
   func testWordsThatOnlyStartAlikeAreDifferentThings() {
-    // A fact about one must not be dropped as already said, or replaced, because of the
-    // other.
+    // A fact about one must not be dropped as already said, or replaced, because of the other.
     for (new, old) in [("Has a granddaughter.", "Has a grandson."),
                        ("Has a friend named Michelle.", "Has a friend named Michael."),
                        ("Has a daughter named Emilia.", "Has a daughter named Emily."),

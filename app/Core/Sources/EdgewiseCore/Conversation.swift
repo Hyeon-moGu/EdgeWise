@@ -33,10 +33,8 @@ public struct Turn: Identifiable, Equatable, Sendable {
   public let id = UUID()
   public let speaker: Speaker
   public let text: String
-  /// True for something the user said that may carry what is kept on the device: a reply
-  /// drafted with a device-only fact in view ("Yes, I took my riluzole this morning."), a
-  /// sentence the user typed (facts learned from it start device-only), or one of their own
-  /// earlier sentences. Such a line is never put in a request that may reach the cloud.
+  /// Whether this line may carry something kept on the device: a reply drafted with a
+  /// device-only fact in view, or the user's own words. Such a line never reaches the cloud.
   public let staysOnDevice: Bool
 
   public init(speaker: Speaker, text: String, staysOnDevice: Bool = false) {
@@ -48,8 +46,8 @@ public struct Turn: Identifiable, Equatable, Sendable {
 
 // MARK: - What each tile is for
 
-/// What a tile's reply does in the conversation. Shown as a small label and a colour, so the
-/// user can find the kind of reply they want without reading all four.
+/// What a tile's reply does, shown as a label and a colour so the user can find the kind of
+/// reply they want without reading all four.
 public enum SlotRole: String, Sendable {
   case yes, no
   case first, second
@@ -101,10 +99,10 @@ public enum SlotRole: String, Sendable {
   }
 }
 
-/// The kind of thing the other person just said. A fixed yes / no / ask / other split forced
-/// odd replies onto open questions and news (a "No" tile for "I got the job!"), so the four
-/// slots change what they hold with the kind of remark. The third slot is always a question
-/// back and the fourth is always the way out, so those positions can still be learned.
+/// The kind of thing the other person just said, which decides what the four slots hold.
+///
+/// The third slot is always a question back and the fourth the way out, so those positions
+/// can still be learned.
 public enum RemarkKind: String, Sendable {
   case yesNo, choice, open, statement, scene
 
@@ -119,9 +117,8 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// What the model is asked to put in each numbered line. The numbering is the same every
-  /// turn; only the meanings change. Measured on the on-device model: changing the labels
-  /// from turn to turn broke its formatting, changing only the meanings did not.
+  /// What the model is asked to put in each numbered line. Only the meanings change from turn
+  /// to turn: changing labels break the on-device model's formatting.
   public var slotMeanings: String {
     switch self {
     case .yesNo:
@@ -137,12 +134,7 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// A second wording of the same slots, to be measured against `slotMeanings` on the device
-  /// (`tools/device.sh evaluate 3 -trialwording`, then `compare`); whichever loses is
-  /// removed. It differs in the third line, and in the second for a statement. In the 360
-  /// drafts of 2026-11-25 "asks a new question about it" gave "What does tea taste like?"
-  /// to "Tea or coffee?" and "Did I forget again?" to "Did you take your medicine?", and
-  /// "says how the user feels about it" gave "I feel heard, I think."
+  /// A second wording of the slots, used by a debug run that compares it with `slotMeanings`.
   public var trialSlotMeanings: String {
     switch self {
     case .yesNo:
@@ -158,13 +150,11 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// Decides the kind from the wording alone. Rules rather than a model call: it is instant,
-  /// it never fails, and the small on-device model was unreliable at branching by itself.
+  /// Decides the kind from the wording alone.
   ///
-  /// On a yes-or-no question a nod speaks the YES tile, so a remark is read as yes or no only
-  /// when a plain yes or no answers it: "Do you want some tea?" is, "How about you?" is not.
+  /// Rules, not a model: the small on-device model does not branch reliably. A nod speaks the
+  /// YES tile, so a remark is yes or no only when a plain yes or no answers it.
   public static func classify(_ remark: String) -> RemarkKind {
-    // What the remark asks last is what needs answering ("Emily called. Do you want …?").
     guard let target = asking(in: split(plain(remark))) else { return .statement }
     let all = words(target)
     let padded = " " + all.joined(separator: " ") + " "
@@ -172,22 +162,15 @@ public enum RemarkKind: String, Sendable {
       return .choice
     }
     if asksForYesOrNo.contains(stripped(all).joined(separator: " ")) { return .yesNo }
-    // "I wonder what you'd like for dinner." asks for an answer; "I was wondering if you'd
-    // like to go outside." is answered yes or no. The word alone decides nothing: "What are
-    // you wondering about?" is read by its clauses like any other question.
     if wondersAboutWh(padded) { return .open }
     if wondersIf(padded) { return .yesNo }
-    // The last clause that says what it asks decides: "What do you think, should we go?" asks
-    // "should we go"; in "What do you want for dinner, Sam?" the name says nothing.
+    // The last clause that says what it asks decides: "What do you think, should we go?".
     let parts = clauses(of: target)
     for (index, clause) in parts.enumerated().reversed() {
       if let kind = clauseKind(clause, isFirst: index == 0) { return kind }
     }
-    // Nothing in it says what kind of question it is, and most such questions are offers
-    // that a yes or a no answers ("More tea?", "Tickets near the front?", "Feeling better?").
-    // One that only names something of the user's asks for it: "Your pain, on a scale of
-    // one to ten?" and "Your date of birth?" got YES and NO tiles, which a nod would have
-    // answered (review, 2026-11-25). "Your daughter is coming?" has a verb and is yes or no.
+    // Most questions with no telling word are offers ("More tea?"), but one that only names
+    // something of the user's asks for it ("Your date of birth?"): a nod must not answer it.
     let plainWords = stripped(all)
     if plainWords.first == "your", !plainWords.contains(where: auxiliaries.contains) {
       return .open
@@ -196,14 +179,8 @@ public enum RemarkKind: String, Sendable {
   }
 
   /// The part of a remark a reply has to answer: the last sentence that asks something, or
-  /// its last sentence when it asks nothing ("Emily called. Do you want to come?" -> "Do you
-  /// want to come?"). A request counts as asking: "Tell me about your day. I want to hear
-  /// everything." -> "Tell me about your day."
-  ///
-  /// Quoted in the line that ends every request. Measured on the on-device model: after a
-  /// question the user left unanswered (tea or coffee), the next one ("Should I open the
-  /// window a little?") got "Yes, I need more tea." The small model attends most to the
-  /// last line, so naming the remark there keeps the replies on it.
+  /// else the last sentence. It is quoted at the end of every request, since the small model
+  /// attends most to the last line.
   public static func focus(of remark: String) -> String {
     let sentences = split(remark, keepingCase: true)
     let chosen = asking(in: sentences) ?? sentences.last
@@ -213,8 +190,7 @@ public enum RemarkKind: String, Sendable {
     return words.count > 30 ? words.suffix(30).joined(separator: " ") : chosen
   }
 
-  /// Splits into sentences, keeping the question mark so "How are you? Did you eat?" gives
-  /// two questions rather than one.
+  /// Splits into sentences, keeping each question mark.
   private static func split(_ text: String, keepingCase: Bool = false) -> [String] {
     var sentences: [String] = []
     var current = ""
@@ -235,16 +211,12 @@ public enum RemarkKind: String, Sendable {
     return sentences
   }
 
-  /// True when the words that carried `base` on left what is asked as it was: "Did you sleep
-  /// well last night? I hope you did." still asks about last night, so the replies on screen
-  /// for `base` stay. "Do you want the lights off? Or a little on?" and "Hi. Did you sleep
-  /// well?" ask something else than their first half did.
+  /// Whether the words that carried `base` on still ask the same, so its replies can stay.
   public static func asksTheSame(_ carriedOn: String, as base: String) -> Bool {
     func key(_ text: String) -> String {
       focus(of: text).lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
     }
-    // "Do you want the window open? Actually, never mind." takes the question back: the
-    // replies to it must not stay on offer.
+    // "Actually, never mind." takes the question back, so its replies must not stay.
     let added = Set(words(plain(String(carriedOn.dropFirst(base.count)))))
     guard added.isDisjoint(with: takesBack) else { return false }
     return classify(carriedOn) == classify(base) && key(carriedOn) == key(base)
@@ -255,10 +227,8 @@ public enum RemarkKind: String, Sendable {
     "never", "not", "no", "don't", "instead", "actually", "forget", "wait", "sorry", "rather",
   ]
 
-  /// True when only sounds were heard, no words: "Oh.", "Hmm.", "Mm-hm." Live listening
-  /// picks these up from the room and from the person using the app (seen on the iPad: "Oh."
-  /// right after the app had spoken). There is nothing in them to answer, and drafting for
-  /// them would take away the replies on screen.
+  /// Whether only sounds were heard, no words ("Hmm."): there is nothing to answer, and
+  /// drafting for them would take away the replies on screen.
   public static func isOnlySounds(_ remark: String) -> Bool {
     let all = words(plain(remark).replacingOccurrences(of: "-", with: ""))
     return !all.isEmpty && all.allSatisfy { sounds.contains($0) }
@@ -280,9 +250,7 @@ public enum RemarkKind: String, Sendable {
     text.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
   }
 
-  /// The words without those a speaker puts in front of what they ask ("So", "Well,",
-  /// "Okay,", "Honey,"), which do not change what is asked. Found by running the old rules,
-  /// which read only the very first word: "So what did the doctor say?" was read as yes or no.
+  /// The words without those a speaker puts in front of what they ask ("So", "Well,").
   private static func stripped(_ words: [String]) -> [String] {
     var remaining = words[...]
     while let first = remaining.first {
@@ -297,8 +265,7 @@ public enum RemarkKind: String, Sendable {
     return Array(remaining)
   }
 
-  /// A word that opens an open question. A contraction counts by the part before its
-  /// apostrophe, so "When's dinner?" opens one just as "When is dinner?" does.
+  /// Whether the word opens an open question; "when's" counts as "when".
   private static func isOpener(_ word: String) -> Bool {
     openers.contains(beforeApostrophe(word))
   }
@@ -326,15 +293,12 @@ public enum RemarkKind: String, Sendable {
 
   // MARK: Does it ask something
 
-  /// The sentence that has to be answered: the last one that asks something, or nil when
-  /// none does. "Tell me the truth." only presses for an answer to the question before it
-  /// ("Did you take your medicine? Tell me the truth."), so there that question is the one;
-  /// read as a request of its own it took the YES tile away from a yes-or-no question.
+  /// The last sentence that asks something, or nil. One that only presses for an answer
+  /// ("Tell me the truth.") gives way to the question before it.
   private static func asking(in sentences: [String]) -> String? {
     let asking = sentences.filter { asksSomething(plain($0)) }
     guard let last = asking.last else { return nil }
-    // "Do you want the lights off? Or a little on?" is one question asked in two breaths
-    // (heard that way on the iPad). The second half alone names only one of the options.
+    // "Lights off? Or a little on?" is one question asked in two breaths.
     if words(plain(last)).first == "or", let index = sentences.lastIndex(of: last), index > 0 {
       return sentences[index - 1] + " " + last
     }
@@ -342,8 +306,7 @@ public enum RemarkKind: String, Sendable {
     let presses = rest(afterLeading: "tell me the truth", in: stripped(words(plain(last))))
       .map { stripped(Array($0)).isEmpty } ?? false
     if presses, asking.count > 1 { return asking[asking.count - 2] }
-    // "How do you feel? Like, honestly?" and "Did you eat? Really?" press the question
-    // before them; a word or two with nothing that opens a question asks nothing new.
+    // A word or two with nothing that opens a question ("Really?") asks nothing new.
     let tag = stripped(words(plain(last)))
     if asking.count > 1, tag.count <= 2,
        !tag.contains(where: { isOpener($0) || auxiliaries.contains($0) }) {
@@ -352,15 +315,12 @@ public enum RemarkKind: String, Sendable {
     return last
   }
 
-  /// True when the sentence asks for an answer: a question, or a request that is not worded
-  /// as one ("Tell me about your day.").
+  /// Whether the sentence asks for an answer, as a question or as a request.
   private static func asksSomething(_ sentence: String) -> Bool {
     isQuestion(sentence) || isRequest(stripped(words(sentence)))
   }
 
-  /// True for a request that asks for an answer although it is not a question: "Tell me
-  /// about your day.", "Let me know what you think." Instructions ask for none: "Tell me if
-  /// it hurts.", "Let me know when you're ready."
+  /// Whether the words ask for an answer without a question: "Tell me about your day."
   private static func isRequest(_ w: [String]) -> Bool {
     if let next = rest(afterLeading: "tell me", in: w)?.first {
       return toldAbout.contains(next)
@@ -372,9 +332,7 @@ public enum RemarkKind: String, Sendable {
     return rest(afterLeading: "talk to me about", in: w) != nil
   }
 
-  /// True when the sentence is a question. Speech recognition sometimes leaves the question
-  /// mark out, so the wording is read as well: "did you sleep okay", "want some water", "it's
-  /// cold in here, isn't it".
+  /// Whether the sentence is a question, with or without the mark speech recognition may drop.
   private static func isQuestion(_ sentence: String) -> Bool {
     if sentence.contains("?") { return true }
     let raw = words(sentence)
@@ -390,18 +348,13 @@ public enum RemarkKind: String, Sendable {
         return true
       }
     } else {
-      // A leading word was taken off. What follows one often carries on an answer or a story
-      // ("Yes, when Emily gets here.", "Sure, why not.", "No, what I mean is we should go."),
-      // and read as open questions those lost their REPLY tiles. So an opener asks only when
-      // it is contracted or goes on like a question: "Um, when's dinner", "So what did the
-      // doctor say", "Okay how about some tea". After "look" and "listen" a contracted one
-      // says what to look at: "Look who's here!"
+      // After a leading word an opener often carries on an answer ("Yes, when Emily gets
+      // here."), so it asks only when contracted or followed like a question.
       let goesOn = auxiliaries.contains(second) || afterOpener.contains(second)
       if isOpener(first), goesOn || (first.contains("'") && !pointers.contains(taken)) {
         return true
       }
-      // An auxiliary asks only before a subject: "So do you want tea", not "Now is the
-      // time." or "Please do it."
+      // An auxiliary asks only before a subject: "So do you want tea", not "Now is the time."
       if auxiliaries.contains(first), asksSubject { return true }
     }
     if isElliptical(w, afterNo: taken == "no") { return true }
@@ -410,8 +363,7 @@ public enum RemarkKind: String, Sendable {
     return wondersIf(padded) || wondersAboutWh(padded)
   }
 
-  /// False for an auxiliary and a subject no question is made of. "Do it" and "have it" tell
-  /// someone to ("Please do it.", "Go on, do it."); asking about "it" takes "does" or "has".
+  /// Whether an auxiliary agrees with a subject, so "do it" ("Please do it.") asks nothing.
   private static func agrees(_ auxiliary: String, with subject: String) -> Bool {
     let third = ["he", "she", "it"].contains(subject)
     switch auxiliary.hasSuffix("n't") ? String(auxiliary.dropLast(3)) : auxiliary {
@@ -423,9 +375,7 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// True for agreeing with what was said: "So do I.", "Yeah, so am I.", "Emily loves it, and
-  /// so do I." It ends in an auxiliary and a subject but asks nothing; without this check the
-  /// leading-word rule read "Yeah, so do I." as "do I", a question.
+  /// Whether the sentence agrees with what was said ("Yeah, so do I.") and asks nothing.
   private static func echoes(_ raw: [String]) -> Bool {
     guard raw.count >= 3, let lead = raw.first, !isOpener(lead), !auxiliaries.contains(lead)
     else { return false }
@@ -434,10 +384,8 @@ public enum RemarkKind: String, Sendable {
       && subjects.contains(end[2])
   }
 
-  /// Short questions that open with neither an opener nor an auxiliary, as people say them:
-  /// "Want some water", "You okay", "Need anything", "Any pain today", "Anything else".
-  /// "Need to go now." and "You need to take your medicine now." are not questions, and
-  /// neither is what "no" was taken off in front of: "No need for that." refuses.
+  /// Whether the sentence is a short question without an opener or auxiliary ("You okay"),
+  /// though not after a refusing "no" ("No need for that.").
   private static func isElliptical(_ w: [String], afterNo: Bool) -> Bool {
     let second = w.count > 1 ? w[1] : ""
     switch w.first ?? "" {
@@ -459,15 +407,9 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
-  /// A tag question without its mark: "It's cold in here, isn't it", "You took your
-  /// medicine, didn't you". "Emily asked how are you" reports a question and asks none.
-  ///
-  /// Many remarks end in an auxiliary and a subject by chance. Read as tags, "I did it!",
-  /// "Let's do it." and "This is it." all became yes-or-no questions, so the ending counts
-  /// only when one of these holds:
-  /// - the auxiliary is negative: "You like fish don't you";
-  /// - it repeats the subject the sentence opens with: "You're coming are you";
-  /// - it stands by itself after a comma: "Emily isn't coming, is she", "Sit down, will you".
+  /// Whether the sentence is a tag question without its mark ("It's cold, isn't it").
+  /// Many remarks end in an auxiliary and a subject by chance, so the tag counts only when it
+  /// is negative, repeats the opening subject, or stands alone after a comma.
   private static func isTagQuestion(_ sentence: String, _ w: [String], raw: [String]) -> Bool {
     guard w.count >= 3, let lead = raw.first, !echoWords.contains(lead) else { return false }
     let n = w.count
@@ -479,12 +421,12 @@ public enum RemarkKind: String, Sendable {
     return clauses(of: sentence).last == [auxiliary, subject]
   }
 
-  /// True when "wonder" or "wondering" is followed by a wh word: "I wonder what you'd like."
+  /// Whether "wonder" or "wondering" is followed by a wh word.
   private static func wondersAboutWh(_ padded: String) -> Bool {
     wh.contains { padded.contains(" wonder \($0) ") || padded.contains(" wondering \($0) ") }
   }
 
-  /// True for "I wonder if ..." and "I was wondering whether ...".
+  /// Whether the text says "I wonder if ..." or "I was wondering whether ...".
   private static func wondersIf(_ padded: String) -> Bool {
     ["wonder if", "wondering if", "wonder whether", "wondering whether"]
       .contains { padded.contains(" \($0) ") }
@@ -492,9 +434,7 @@ public enum RemarkKind: String, Sendable {
 
   // MARK: What a question asks for
 
-  /// The parts of a sentence between commas, semicolons, colons and dashes, each without its
-  /// leading words, empty ones left out: "Okay, where do you want to sit?" has one clause,
-  /// "where do you want to sit".
+  /// The parts of a sentence between commas and other breaks, each without its leading words.
   private static func clauses(of sentence: String) -> [[String]] {
     sentence.replacingOccurrences(of: " - ", with: " — ")
       .split(whereSeparator: { ",;:—–".contains($0) })
@@ -502,18 +442,15 @@ public enum RemarkKind: String, Sendable {
       .filter { !$0.isEmpty }
   }
 
-  /// What one clause asks for, or nil when it does not say ("Sam", "the red").
-  /// `isFirst` is true for the clause the sentence opens with.
+  /// What one clause asks for, or nil when it does not say ("Sam").
   private static func clauseKind(_ w: [String], isFirst: Bool) -> RemarkKind? {
     guard let first = w.first else { return nil }
     let second = w.count > 1 ? w[1] : ""
     // The same question handed back ("I'm fine. How about you?") is answered, not accepted.
-    // Found by running the old rules: "How about you?" was read as yes or no.
     if handedBack.contains(w.joined(separator: " ")) { return .open }
     if isRequest(w) { return .open }
-    // Suggestions worded as questions are accepted or declined: "How about some tea?", "Why
-    // don't we go out?", "Why not stay here tonight?". "Why don't you" suggests only before
-    // an action ("Why don't you come with us?"); "Why don't you like fish?" asks why.
+    // Suggestions worded as questions are accepted or declined. "Why don't you" suggests
+    // only before an action: "Why don't you like fish?" asks why.
     if ["how about", "what about", "why don't we", "what if we"]
       .contains(where: { rest(afterLeading: $0, in: w) != nil }) {
       return .yesNo
@@ -528,8 +465,7 @@ public enum RemarkKind: String, Sendable {
     if let next = rest(afterLeading: "any idea", in: w)?.first, wh.contains(next) {
       return .open
     }
-    // A name or another word in front, with no comma: "Sam how are you feeling?", "Mom
-    // where's my phone?". "That's what's wrong?" checks a statement.
+    // A name in front, with no comma: "Mom where's my phone?".
     if isFirst, w.count >= 3, !plainStarts.contains(beforeApostrophe(first)),
        isOpener(second), second.contains("'") || auxiliaries.contains(w[2]) {
       return .open
@@ -537,11 +473,8 @@ public enum RemarkKind: String, Sendable {
     return nil
   }
 
-  /// A clause that opens with an opener asks for an open answer ("When did you take it?"),
-  /// unless a subject follows a plain opener. Then the clause is part of a sentence ("Is it
-  /// okay, what I said?") or a side clause in front of the question ("When you get home can
-  /// you call me?"). The question after a side clause can be an open one as well: "When you
-  /// were little where did you live?"
+  /// The kind of a clause that opens with an opener: open, unless a subject follows a plain
+  /// opener and makes it part of a sentence or a side clause ("When you get home …").
   private static func openerKind(_ w: [String], isFirst: Bool) -> RemarkKind? {
     let first = w[0]
     let embedded = !first.contains("'") && w.count > 1 && embeddedSubjects.contains(w[1])
@@ -556,13 +489,9 @@ public enum RemarkKind: String, Sendable {
     return .open
   }
 
-  /// A clause that opens with an auxiliary is answered yes or no, except:
-  /// - "Do you mind if I open the window?": a bare yes could mean "I mind" or "go ahead", so
-  ///   no tile is tied to the nod.
-  /// - "Can you tell me what you ate?", "Do you know where the remote is?": the answer is the
-  ///   thing asked for. "Can you tell me if it hurts?", "Do you know what I mean?" and "Do
-  ///   you remember when we went to the lake?" are still answered yes or no, and so is
-  ///   "Didn't you tell me you liked fish?", which asks whether something was said.
+  /// The kind of a clause that opens with an auxiliary: yes or no, except where a bare yes is
+  /// unclear ("Do you mind if I …?"), so no tile is tied to the nod, or where the answer is
+  /// the thing asked for ("Do you know where the remote is?").
   private static func auxiliaryKind(_ w: [String]) -> RemarkKind {
     let padded = " " + w.joined(separator: " ") + " "
     if padded.contains(" you mind ") || padded.contains(" mind if ") { return .open }
@@ -596,10 +525,8 @@ public enum RemarkKind: String, Sendable {
     "weren't", "hasn't", "haven't", "hadn't", "shouldn't",
   ]
 
-  /// Auxiliaries that as often open a remark whose subject was left out ("Must be nice.",
-  /// "Haven't seen her.", "Shouldn't be long."). Without a question mark they open a question
-  /// only before a subject: "haven't you eaten", "must we go now". The other auxiliaries open
-  /// one whatever follows, because a name can: "did Emily call".
+  /// Auxiliaries that often open a remark with its subject left out ("Must be nice."), so
+  /// without a question mark they ask only before a subject.
   private static let subjectDroppers: Set<String> = [
     "must", "wasn't", "weren't", "hasn't", "haven't", "hadn't", "shouldn't",
   ]
@@ -614,21 +541,19 @@ public enum RemarkKind: String, Sendable {
   /// Leading words that are a verb when an opener follows straight after: "Look who's here!"
   private static let pointers: Set<String> = ["look", "listen"]
 
-  /// Besides an auxiliary, what makes an opener after a leading word go on like a question:
-  /// "So what time is it", "And how many pills did you take", "Okay how about some tea".
+  /// Words after an opener that make it go on like a question: "So what time is it".
   private static let afterOpener: Set<String> = [
     "about", "time", "many", "much", "long", "often", "else", "come",
   ]
 
   private static let subjects: Set<String> = ["i", "you", "we", "they", "he", "she", "it"]
 
-  /// Straight after a plain opener these make it part of a sentence, not a question: "what I
-  /// mean", "when you get home", "what the doctor said".
+  /// Words after a plain opener that make it part of a sentence: "what I mean".
   private static let embeddedSubjects = subjects.union(["the", "my", "your"])
 
   private static let wh: Set<String> = ["what", "where", "who", "why", "how", "which", "when"]
 
-  /// "So do I.", "Neither have we.", "As do I."
+  /// Words that open an echo such as "So do I." or "Neither have we."
   private static let echoWords: Set<String> = ["so", "neither", "nor", "as"]
 
   /// "Do you want a snack or anything?" offers no choice between two things.
@@ -651,7 +576,7 @@ public enum RemarkKind: String, Sendable {
     "what", "where", "who", "why", "how", "which", "about", "more", "your", "the", "a", "an",
   ]
 
-  /// "You okay", "You hungry", "You want tea".
+  /// What follows "You" in a short question: "You okay".
   private static let youStates: Set<String> = [
     "okay", "ok", "alright", "good", "ready", "hungry", "thirsty", "tired", "cold", "hot",
     "warm", "comfortable", "sure", "coming", "awake", "done", "finished", "want", "wanna",
@@ -660,7 +585,7 @@ public enum RemarkKind: String, Sendable {
   /// What follows "You sure" in a question, besides a subject: "You sure about that".
   private static let afterSure: Set<String> = ["about", "of", "that", "this"]
 
-  /// "Any pain today", "Any news".
+  /// What follows "Any" in a short question: "Any pain today".
   private static let anyTopics: Set<String> = [
     "pain", "better", "questions", "luck", "news", "idea",
   ]
@@ -712,8 +637,7 @@ public struct Reply: Identifiable, Equatable, Sendable {
   public let text: String
   /// Nil for replies with no particular role: starters, photo replies, saved phrases.
   public let role: SlotRole?
-  /// The slot (0 to 3) this reply belongs in, so a missing line leaves its own slot empty
-  /// instead of shifting the others. Nil means "in order".
+  /// The slot (0 to 3), so a missing line leaves its own slot empty; nil means in order.
   public let slot: Int?
 
   public init(text: String, role: SlotRole? = nil, slot: Int? = nil) {

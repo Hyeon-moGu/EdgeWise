@@ -134,7 +134,7 @@ struct OnboardingView: View {
                 detail: "Describing a photo you take, drafting again when you ask for different replies or type a word to build on, and when the on-device model cannot draft: then the last few lines of the conversation are sent. Facts kept on this device, and what you said from them, never are.")
         StepRow(symbol: "list.bullet.rectangle.fill", tint: Theme.tint(for: .neither),
                 title: "Nothing hidden",
-                detail: "Memory shows every fact kept about you. Activity shows every request and where it ran, and has the switch that turns the cloud off.")
+                detail: "Memory shows every fact kept about you. Activity shows where your replies ran, and has the switch that turns the cloud off.")
       }
       Label(model.engine.onDeviceAvailable
         ? "This device has an on-device model."

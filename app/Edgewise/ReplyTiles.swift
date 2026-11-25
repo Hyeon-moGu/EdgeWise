@@ -49,9 +49,9 @@ struct RoleSurface: View {
   }
 }
 
-/// "Yes" or "No" on the tile a nod or a shake says. Other tiles carry no label: the sentence
-/// is what the user reads, and "FIRST ONE" or "SOMETHING ELSE" only competed with it. A reply
-/// the user gave before keeps "Last time", because it says the words are their own.
+/// "Yes" or "No" on the tile a nod or a shake says, and "Last time" on a reply the user gave
+/// before, since the words are their own. Other tiles carry no label to compete with the
+/// sentence.
 struct RoleBadge: View {
   let role: SlotRole
   let compact: Bool
@@ -102,10 +102,9 @@ struct ReplyTile: View {
   let compact: Bool
   /// Saved phrases sit six to a page, so their text is set a little smaller.
   var phrase = false
-  /// The signal that says this tile ("Nod", "Shake"), shown while it answers directly.
+  /// The signal badge on the tile, such as "Nod" or "Say this? Nod".
   var signal: String?
-  /// True with nods and shakes, where a signal badge can appear on any tile: the space is
-  /// kept so the sentence does not jump when "Say this?" or "Shake to stop" arrives.
+  /// Keeps room for a signal badge, so the sentence does not jump when one arrives.
   var reservesBadge = false
   let action: () -> Void
 
@@ -256,7 +255,8 @@ struct SignalBadge: View {
   let tint: Color
   let compact: Bool
 
-  /// "Shake to stop" belongs to the countdown ring, so it takes the ring's colour.
+  /// The cue on an item about to be chosen ("Shake to stop"). It belongs to the countdown
+  /// ring, so the badge takes the ring's colour.
   static func stopCue(_ signal: String) -> String { "\(signal) to stop" }
 
   private var stops: Bool { text.hasSuffix(" to stop") }

@@ -235,7 +235,7 @@ private struct SignalPractice: View {
     guard faceVisible, let reading, reading.tracked else {
       return "No face in view. Face the front camera."
     }
-    // Degrees meant nothing to the person trying it; the signal it sees is shown above.
+    // No angles: they mean little to the user, and the recognised signal is shown above.
     return "Face in view. Nod or shake to try it."
   }
 }

@@ -14,7 +14,7 @@ final class DraftAuditTests: XCTestCase {
   }
 
   func testInventedDetailsAreCounted() {
-    // Real lines from the device logs: the user never said when, or how often.
+    // Nothing in the remark says when, or how often.
     let found = issues("""
     1. Yes, I took it twice.
     2. No, I forgot.
@@ -307,10 +307,10 @@ final class EvaluationComparisonTests: XCTestCase {
 ///
 ///   EVAL_LOGS=/path/to/logs swift test --filter LoggedDraftAuditTests
 ///
-/// It reads self-test logs and evaluation logs, and prints what the audit makes of every
-/// draft, which is how the audit's own rules are checked against real output before they
-/// are trusted. With EVAL_BEFORE and EVAL_AFTER naming two evaluation logs instead, it
-/// compares them question by question (`EvaluationComparison`).
+/// It reads self-test and evaluation logs and prints what the audit makes of every draft, so
+/// the audit's own rules can be checked against real model output. With EVAL_BEFORE and
+/// EVAL_AFTER naming two evaluation logs instead, it compares them question by question
+/// (`EvaluationComparison`).
 final class LoggedDraftAuditTests: XCTestCase {
   func testReplay() throws {
     guard let folder = ProcessInfo.processInfo.environment["EVAL_LOGS"] else {
@@ -339,9 +339,9 @@ final class LoggedDraftAuditTests: XCTestCase {
     for line in EvaluationComparison.lines(verdict) { print("[compare] \(line)") }
   }
 
-  /// Prints the tiles the app would show today for every draft in one evaluation log
-  /// (EVAL_SHOWN), so a change to the checks can be read against real model text before the
-  /// device is asked again: `EVAL_SHOWN=log swift test --filter testShownTiles`.
+  /// Prints the tiles the app would show for every draft in one evaluation log (EVAL_SHOWN),
+  /// so a change to the checks can be read against real model text:
+  /// `EVAL_SHOWN=log swift test --filter testShownTiles`.
   func testShownTiles() throws {
     guard let path = ProcessInfo.processInfo.environment["EVAL_SHOWN"] else {
       throw XCTSkip("Set EVAL_SHOWN to an evaluation log.")

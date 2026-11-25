@@ -4,15 +4,11 @@ import Foundation
 
 /// Choosing what to say without touching the screen or holding a gaze on it.
 ///
-/// The first way is two signals with a meaning: a nod is yes and a shake is no. When the
-/// other person asked a yes-or-no question the signal says the matching reply; otherwise one
-/// reply is offered at a time (yes says it, no shows the next), and nothing moves until the
-/// user does. Everything between a face reading and "say this" is `FaceSignalProcessor` in
-/// EdgewiseCore, which is tested on a Mac; this class only connects it to the camera, the
-/// settings and the screen.
+/// Nod and shake: after a yes-or-no question a nod says the yes reply and a shake the no
+/// reply; otherwise one reply is offered at a time, and nothing moves until the user does.
+/// `FaceSignalProcessor` holds the logic; this class connects it to camera, settings and screen.
 ///
-/// The second way is classic scanning for a single switch: items are highlighted in turn and
-/// a tap anywhere on the screen (or a switch that acts as a tap) picks the highlighted one.
+/// Tap anywhere: single-switch scanning, where a tap picks the highlighted item.
 @MainActor
 final class ScanAccess: ObservableObject {
   enum Method: String, CaseIterable, Identifiable {
@@ -27,7 +23,6 @@ final class ScanAccess: ObservableObject {
       }
     }
 
-    /// True for the way that watches the face with the front camera.
     var usesFace: Bool { self == .nodShake }
 
     /// What the yes signal is called on screen.
@@ -65,8 +60,7 @@ final class ScanAccess: ObservableObject {
   /// A nod or a shake that was just seen, shown for a moment so the user can tell it worked.
   struct Feedback: Equatable {
     let signal: AnswerSignals.Signal
-    /// False when signals are not taken at the moment (the other person is talking, replies
-    /// are being written).
+    /// False when signals were not counting, for example while the other person talked.
     let counted: Bool
   }
 
@@ -78,14 +72,12 @@ final class ScanAccess: ObservableObject {
   @Published private(set) var sensitivity: Double
   /// Seconds a reply is shown as about to be said, during which it can be taken back.
   @Published private(set) var confirmDelay: Double
-  /// Whether a question to ask back is offered once a yes-or-no question was answered with
-  /// a nod or a shake ("Say this too?"). Off unless turned on: the small on-device model
-  /// writes it, and of 84 it wrote on the iPad many were ones nobody would ask ("Does the
-  /// window need cleaning?", "Why are you here right now?"); a nod says what is on offer.
+  /// Whether a model-written question back follows a nodded answer. Off by default: the
+  /// small model's questions are often odd, and a nod says whatever is on offer.
   @Published private(set) var offersQuestionBack: Bool
   /// The item highlighted right now: the one a tap would pick, or the reply being offered.
   @Published private(set) var focusID: String?
-  /// The item about to be chosen; it is chosen when the countdown ends unless taken back.
+  /// The item chosen when the countdown ends, unless taken back first.
   @Published private(set) var pendingID: String?
   /// True when a yes or a no answers the other person's question straight away.
   @Published private(set) var answersDirectly = false
@@ -101,9 +93,7 @@ final class ScanAccess: ObservableObject {
   let selections = PassthroughSubject<String, Never>()
   let faceSwitch = FaceSwitch()
 
-  /// Whether signals may count at this moment; asked each time a face reading arrives. The
-  /// conversation sets it: not while the other person is talking, replies are being written
-  /// or the app is speaking.
+  /// Whether signals count now: not while the partner talks, replies are drafted or the app speaks.
   var isWindowOpen: () -> Bool = { true }
 
   /// The countdown's length, for the ring drawn round the item about to be chosen.
@@ -116,10 +106,8 @@ final class ScanAccess: ObservableObject {
   /// True while the settings screen is open, so the signals can be tried with choosing off.
   private var practising = false
   private var processor = FaceSignalProcessor()
-  /// A tap this soon after the highlight jumped back to the first item is not counted: it
-  /// was aimed at whatever was highlighted a moment before.
+  /// Taps before this are ignored: they were aimed at what was highlighted a moment before.
   private var tapGuardUntil = Date.distantPast
-  /// The last signal seen, shown for a moment.
   private var seen: (feedback: Feedback, until: TimeInterval)?
   private var loop: Task<Void, Never>?
   private var cancellables = Set<AnyCancellable>()
@@ -171,8 +159,8 @@ final class ScanAccess: ObservableObject {
 
   // MARK: - Settings
 
-  /// - Parameter remembered: false for a test run, which must not leave the app answering
-  ///   to nods the next time it is opened.
+  /// - Parameter remembered: False for a test run, which must not leave the app answering to
+  ///   nods the next time it is opened.
   func setEnabled(_ enabled: Bool, remembered: Bool = true) {
     isEnabled = enabled
     if remembered { UserDefaults.standard.set(enabled, forKey: Key.enabled) }
@@ -197,7 +185,7 @@ final class ScanAccess: ObservableObject {
     processor.headThreshold = Self.headThreshold(for: sensitivity)
   }
 
-  /// - Parameter remembered: false for a test run (see `setEnabled`).
+  /// - Parameter remembered: False for a test run (see `setEnabled`).
   func setOffersQuestionBack(_ offers: Bool, remembered: Bool = true) {
     offersQuestionBack = offers
     if remembered { UserDefaults.standard.set(offers, forKey: Key.questionBack) }
@@ -210,17 +198,14 @@ final class ScanAccess: ObservableObject {
     Self.countdown = confirmDelay
   }
 
-  /// How far the head must swing, extreme to extreme: from about 13 degrees (only a clear
-  /// nod) down to about 3 (for someone with very little head movement). The middle of the
-  /// slider is 8, which caught every deliberate nod and shake in a recorded session and
-  /// none of the glances.
+  /// How far the head must swing, extreme to extreme, in radians: from about 13 degrees (only
+  /// a clear nod) down to about 3, for someone with very little head movement.
   static func headThreshold(for sensitivity: Double) -> Double {
     let degrees = 13 - 10 * min(max(sensitivity, 0), 1)
     return degrees * .pi / 180
   }
 
-  /// Keeps the camera running while the settings screen is open, so the signals can be
-  /// tried there whether or not hands-free choosing is switched on.
+  /// Keeps the camera on while settings are open, so signals can be tried with choosing off.
   func setPractising(_ value: Bool) {
     guard practising != value else { return }
     practising = value
@@ -253,16 +238,13 @@ final class ScanAccess: ObservableObject {
 
   // MARK: - What can be chosen
 
-  /// The items that can be chosen right now, in the order they are visited or offered.
+  /// Sets the items that can be chosen now, in the order they are visited or offered. The ids
+  /// carry the replies' words, so a tile whose words change is a new item and loses any focus.
   ///
   /// - Parameters:
-  ///   - replyCount: how many of the ids, from the front, are replies; the rest are buttons
-  ///     and the way out.
-  ///   - yes, no: the replies that say yes and no to a yes-or-no question, or nil.
-  ///   - immediate: the items that say nothing aloud, chosen without a countdown.
-  ///
-  /// The ids carry the replies' words, so when a tile's words change it is a new item and
-  /// anything pointed at the old one is dropped.
+  ///   - replyCount: How many of the ids, from the front, are replies.
+  ///   - yes: The reply that answers a yes-or-no question with yes, if any; `no` likewise.
+  ///   - immediate: Items that say nothing aloud, chosen without a countdown.
   func setTargets(_ ids: [String], replyCount: Int, yes: String?, no: String?,
                   immediate: Set<String> = [], skip: String? = nil, waitsForNo: Bool = false) {
     let new = GestureSelection.Targets(ids: ids, replyCount: replyCount, yes: yes, no: no,
@@ -303,7 +285,6 @@ final class ScanAccess: ObservableObject {
     let output = processor.process(sample, open: open)
     if let signal = output.recognised { lastRecognised = Recognised(signal: signal, at: Date()) }
     #if DEBUG
-      // What happened and when, for reading back after a hands-free test session.
       if let signal = output.recognised {
         print(String(format: "[Access] %.2f recognised %@%@", reading.time, "\(signal)",
                      open ? "" : " (not counting now)"))

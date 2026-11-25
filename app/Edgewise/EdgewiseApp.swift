@@ -7,19 +7,17 @@ struct EdgewiseApp: App {
   @StateObject private var model = ConversationViewModel()
 
   init() {
-    // App Check is enforced for Firebase AI Logic. Debug builds use the debug provider; its
-    // token (printed to the console on first launch) must be registered in the Firebase
-    // console for each simulator or device.
+    // App Check is enforced for Firebase AI Logic. Debug builds use the debug provider, whose
+    // token (printed on first launch) must be registered in the Firebase console per device.
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
       Snapshot.listenForCaptureRequests()
-      // The scripted conversation starts straight away, without the introduction.
+      // Scripted conversations skip the introduction.
       let arguments = ProcessInfo.processInfo.arguments
       if arguments.contains("-partnerscript") || arguments.contains("-live") {
         UserDefaults.standard.set(true, forKey: "hasOnboarded")
       }
     #endif
-    // Reads GoogleService-Info.plist from the app bundle.
     FirebaseApp.configure()
   }
 
@@ -36,8 +34,8 @@ struct EdgewiseApp: App {
               return
             }
             let arguments = ProcessInfo.processInfo.arguments
-            // A scripted run talks to the models, not to whoever sits in front of the
-            // camera: on the iPad a nod during an evaluation made the app speak.
+            // A scripted run must not react to whoever sits in front of the camera, or a
+            // nod could make the app speak.
             if arguments.contains("-evaluate") || arguments.contains("-selftest")
               || arguments.contains("-questionback") {
               model.access.setEnabled(false, remembered: false)
@@ -71,7 +69,7 @@ struct EdgewiseApp: App {
               return
             }
           #endif
-          // Load the on-device model first: it needs no network, and it is the slow part.
+          // The on-device model loads first: it needs no network and is the slow part.
           // Instructions from Remote Config apply from the next request on.
           await model.engine.prepare()
           await AppConfig.shared.refresh()

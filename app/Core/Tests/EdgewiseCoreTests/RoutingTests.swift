@@ -132,7 +132,7 @@ final class DraftPromptTests: XCTestCase {
 
   func testWhatTheUserSaidFromAPrivateFactIsNotSentAsAConversationLine() {
     // The reply was drafted on the device from the riluzole fact and then said; a later
-    // request to Gemini must not carry it as history. Found in review, 2026-11-25.
+    // request to Gemini must not carry it as history.
     let said = [
       Turn(speaker: .partner, text: "Did you take your medicine?"),
       Turn(speaker: .user, text: "Yes, I took my riluzole this morning.", staysOnDevice: true),

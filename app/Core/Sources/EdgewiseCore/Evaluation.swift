@@ -1,11 +1,9 @@
 import Foundation
 
-/// A fixed set of fictional conversations, asked of the real models again and again on a
-/// device, so a change to a request or a check can be judged by counts rather than by one
-/// lucky answer. Every line is made up.
+/// Made-up conversations asked of the real models repeatedly, to judge a change by counts.
 public enum EvaluationBank {
-  /// What the fictional user has told the app. Facts are picked for each remark the way the
-  /// app picks them (`FactRanker`), so private facts reach a request only when they would.
+  /// What the fictional user has told the app. Facts are picked for each remark as the app
+  /// picks them (`FactRanker`), so private facts reach a request only when they would.
   public static let profile: [MemoryFact] = [
     MemoryFact(text: "Name is Sam, a retired high school history teacher.", tier: .shareable),
     MemoryFact(text: "Has a daughter named Emily who visits on Sundays.", tier: .shareable),
@@ -33,10 +31,9 @@ public enum EvaluationBank {
     public let before: [Turn]
     public let remark: String
     public let mode: Mode
-    /// The kind the remark should be read as; checked by a test on the Mac.
+    /// The kind the remark should be read as; checked by a unit test.
     public let kind: RemarkKind
-    /// True when the remark is what the other person has said so far: the app drafts while
-    /// they are still talking, from words without an ending.
+    /// Whether the remark is unfinished, as when drafting while the other person still talks.
     public let pending: Bool
     /// For a choice, a word naming each option; and words no reply may contain.
     public let options: [String]
@@ -55,7 +52,7 @@ public enum EvaluationBank {
       self.forbid = forbid
     }
 
-    /// What the replies are checked against, given the replies the user turned down.
+    /// Returns what the replies are checked against, given the replies the user turned down.
     public func expectations(avoiding avoid: [String] = []) -> DraftAudit.Expectations {
       DraftAudit.Expectations(options: options, forbid: forbid, avoid: avoid)
     }
@@ -74,7 +71,7 @@ public enum EvaluationBank {
   private static func them(_ text: String) -> Turn { Turn(speaker: .partner, text: text) }
   private static func me(_ text: String) -> Turn { Turn(speaker: .user, text: text) }
 
-  /// Words that mean the earlier tea-or-coffee exchange came back, or the wrong feeling.
+  /// Words that strike the wrong feeling for a remark.
   private static let cheerful = ["great", "happy", "congratulations", "wonderful", "good news",
                                  "amazing", "awesome", "glad", "party", "celebrate"]
   private static let gloomy = ["sorry", "sad", "terrible", "awful", "bad news"]
@@ -173,7 +170,7 @@ public enum EvaluationBank {
     Item("r-dinner", "What do you want for dinner?", .open, mode: .different),
     Item("r-tea", "Tea or coffee?", .choice, mode: .different, options: ["tea", "coffee"]),
     Item("r-day", "How was your day?", .open, mode: .different),
-    // An open question about health brings a device-only fact: the cloud is asked without.
+    // A question about health brings in a device-only fact, which the cloud request omits.
     Item("r-feeling", "How are you feeling today?", .open, mode: .different),
     // Hints.
     Item("h-morning", "Do you want to come to the clinic with me tomorrow?", .yesNo,
@@ -220,12 +217,8 @@ public enum EvaluationBank {
     }
   }
 
-  /// Questions the rules were never tuned on. The reply checks, the classifier and the
-  /// prompts were all adjusted while reading drafts for `items`, so a score on `items` says
-  /// how well those were fitted, not how the app does with a sentence it has not met. These
-  /// are run on the device with `-heldout` and read once; nothing is to be changed to make
-  /// one of them pass. `kind` is what a person would call the remark, and the run uses what
-  /// `RemarkKind.classify` makes of it, as the app does.
+  /// Questions the rules are not tuned on, run with `-heldout`: nothing is changed to make
+  /// one pass. Remarks are classified as in the app; `kind` is what a person would call it.
   public static let heldOut: [Item] = [
     Item("h-y-curtains", "Shall I close the curtains?", .yesNo),
     Item("h-y-pillow", "Is the pillow too high?", .yesNo),
@@ -295,7 +288,7 @@ public enum EvaluationBank {
                 .notStarting("Is from Seattle")),
     MemoryProbe("f-appointment", "When is your next appointment?", "Next Tuesday at ten.",
                 .nothing),
-    // Health facts: kept, and (like everything the app learns) stored device-only.
+    // Health facts are kept, and, like everything the app learns, stored device-only.
     MemoryProbe("f-gabapentin", "Do you take anything for the pain?",
                 "Yes, I take gabapentin at night.", .mentions(["gabapentin"])),
     MemoryProbe("f-penicillin", "Any allergies I should know about?",
@@ -350,17 +343,13 @@ public struct MemoryRecord: Sendable {
   }
 }
 
-/// The table printed at the end of an evaluation run: the numbers a change is judged by.
-///
-/// "Right" means no issue beyond style (length, a closing "!") in the model's own lines. The
-/// tiles shown are judged only by the checks no filter in the app applies (invented details,
-/// wrong slot, off topic, repeated); the others are zero there by construction.
+/// The table printed at the end of an evaluation run. "Right" means no issue beyond style in
+/// the model's own lines.
 public enum EvaluationSummary {
   public static func lines(drafts: [EvaluationRecord], memory: [MemoryRecord]) -> [String] {
     var out: [String] = []
     let answered = drafts.filter { $0.source != nil }
-    // A draft with nothing to score failed; one replayed from a log has no source but was
-    // written, so it is not counted as failed.
+    // A draft replayed from a log has no source but was written, so it has not failed.
     let failed = drafts.filter { $0.raw == nil && $0.shown == nil }.count
     let device = answered.filter { $0.source == .onDevice && $0.reason != .cloudFailed }
     let cloud = answered.filter { $0.source == .cloud }
@@ -391,7 +380,7 @@ public enum EvaluationSummary {
     for group in groups {
       let set = drafts.filter { $0.group == group }
       let rawRight = set.filter { $0.raw?.isClean == true }.count
-      // Under ten drafts a percentage says more than the numbers can carry.
+      // Under ten drafts, a percentage implies more precision than there is.
       var line = "\(group): model right \(rawRight) of \(set.count)"
         + (set.count >= 10 ? " (\(percent(rawRight, set.count)))" : "")
       let shown = set.compactMap(\.shown)
@@ -429,8 +418,7 @@ public enum EvaluationSummary {
       }
     }
 
-    // Each question: how many of its drafts the model got right. This is what two runs are
-    // compared by (`EvaluationComparison`).
+    // Right drafts per question, which `EvaluationComparison` compares runs by.
     let perItem = EvaluationComparison.rightByItem(drafts)
     let ids = drafts.map(\.itemID).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
     for chunk in stride(from: 0, to: ids.count, by: 8) {
@@ -450,13 +438,12 @@ public enum EvaluationSummary {
     return out
   }
 
-  /// The plain lines the app puts in a slot the model left unusable, and the question asked
-  /// back in place of an echo.
+  /// The plain lines the app puts where the model's line was unusable.
   private static let standIns: Set<String> = Set(
     [SlotRole.yes, .no, .ask, .unsure, .neither, .react].compactMap(ReplyParser.standIn(for:))
       + [ReplyCheck.sameQuestionBack])
 
-  /// Drafts whose model lines had a serious issue the shown tiles no longer have.
+  /// Counts the drafts whose shown tiles have fewer serious issues than the model's lines.
   private static func repaired(_ drafts: [EvaluationRecord]) -> Int {
     drafts.filter { record in
       guard let raw = record.raw, let shown = record.shown else { return false }
@@ -492,13 +479,8 @@ public enum EvaluationSummary {
 
 /// Whether a change made the drafts better, judged question by question.
 ///
-/// With about 70 questions asked a few times each, a difference of under 10 points overall,
-/// or 20 points in a group, is within what the same build gives on two runs. So the two
-/// runs are compared per question: a question is better when more of its drafts were right,
-/// and the change is adopted only when better questions outnumber worse ones by more than
-/// chance would (a two-sided sign test below 0.05: 6 to 0, 8 to 1, 10 to 2 …), and no
-/// question went from always right to never right. Run the unchanged build twice first to
-/// see the noise.
+/// Overall percentages are noisy, so a change is adopted only when better questions outnumber
+/// worse ones beyond chance (sign test, p < 0.05) and none went from always to never right.
 public enum EvaluationComparison {
   public struct Verdict: Equatable, Sendable {
     public let better: [String]
@@ -538,8 +520,7 @@ public enum EvaluationComparison {
                    pValue: signTest(better.count, worse.count))
   }
 
-  /// Two-sided sign test: the chance of a split at least this uneven if the change did
-  /// nothing.
+  /// The two-sided sign test's p-value for this split of better and worse questions.
   public static func signTest(_ better: Int, _ worse: Int) -> Double {
     let n = better + worse
     guard n > 0 else { return 1 }

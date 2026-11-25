@@ -6,8 +6,10 @@ public enum ReplySource: Sendable, Equatable {
   case cloud
 }
 
-/// Why a set of replies came from where it did. Shown next to the replies and in Activity, so
-/// the user can always see whether the conversation went to the cloud, and why.
+/// Why a set of replies came from where it did.
+///
+/// Shown next to the replies and in Activity, so the user can always see whether the
+/// conversation went to the cloud, and why.
 public enum RouteReason: String, Sendable, Equatable, CaseIterable {
   /// On the device, the usual way.
   case usual
@@ -23,8 +25,8 @@ public enum RouteReason: String, Sendable, Equatable, CaseIterable {
   case noOnDeviceModel
   /// In the cloud, because the on-device model failed or wrote nothing usable.
   case onDeviceFailed
-  /// On the device, after the cloud was asked first and failed, timed out or wrote nothing
-  /// usable. The request did reach the cloud, so the screen must not show it as private.
+  /// On the device, after the cloud was asked first and failed. The request did reach the
+  /// cloud, so the screen must not show it as private.
   case cloudFailed
   /// In the cloud, because the on-device model cannot see photos.
   case photo
@@ -48,13 +50,10 @@ public enum RouteReason: String, Sendable, Equatable, CaseIterable {
 /// Where a request for replies runs: the first model to ask and, if that fails or writes
 /// nothing usable, the next.
 ///
-/// The small on-device model answers in about a second and sees everything; it drafts by
-/// default. Gemini is asked first only when the user has said the on-device draft is not what
-/// they mean: "Different replies", or a hint typed in their own words. It is the fallback when
-/// the device has no model or cannot answer. Measured on an M1 iPad (2026-11-25): on-device
-/// drafts took a median 1.2 s in an evaluation with nothing else running (1.7 s in live use,
-/// with listening and the camera on); cloud drafts took a median 1.6 s. The device is as fast
-/// and sees everything, so the cloud is not used to race it.
+/// The on-device model drafts by default: it is fast and may see everything. Gemini is asked
+/// first only when the user has said the draft is not what they mean ("Different replies", or
+/// a hint in their own words), and is the fallback when the device has no model or cannot
+/// answer.
 public struct RoutePlan: Equatable, Sendable {
   public enum Step: Equatable, Sendable {
     /// The on-device model alone. The request may carry everything relevant.
@@ -68,7 +67,7 @@ public struct RoutePlan: Equatable, Sendable {
     /// Gemini alone.
     case cloud
 
-    /// True when a request sent this way can reach Gemini, so it must be built for the cloud.
+    /// Whether a request sent this way can reach Gemini, and so must be built for the cloud.
     public var mayReachCloud: Bool { self != .device }
   }
 
@@ -102,12 +101,12 @@ public struct RoutePlan: Equatable, Sendable {
       return onDeviceAvailable ? RoutePlan(first: .device, fallback: nil, reason: .cloudOff) : nil
     }
     guard onDeviceAvailable else {
-      // Through the SDK's hybrid model, so the move to the cloud is Firebase's own; one more
-      // cloud request if that draft is unusable.
+      // The SDK's hybrid model moves to the cloud on its own; the fallback is one more cloud
+      // request if that draft is unusable.
       return RoutePlan(first: .deviceThenCloud, fallback: .cloud, reason: .noOnDeviceModel)
     }
     // A hint that touches a device-only fact stays on the device, with no cloud fallback:
-    // the words typed ("riluzole") would name the fact even with the fact itself left out.
+    // the typed words would name the fact even with the fact itself left out.
     if hint, privateFactsRelevant {
       return RoutePlan(first: .device, fallback: nil, reason: .privateFacts)
     }
@@ -135,8 +134,8 @@ public struct RoutePlan: Equatable, Sendable {
     }
   }
 
-  /// True when `step` is expected to run in the cloud, so its request is built with the
-  /// shorter cloud history.
+  /// Whether `step` is expected to run in the cloud, so its request gets the cloud's history
+  /// length.
   func expectsCloud(_ step: Step) -> Bool {
     switch step {
     case .device: false
@@ -157,8 +156,8 @@ public struct DraftRequest: Sendable {
   public var avoid: [String]
   /// The closing line: what to write, and the remark being answered.
   public var reminder: String
-  /// True for sentences built on a hint, which have always been sent with fewer lines and,
-  /// on the device, without the user's own sentences or the replies to avoid.
+  /// Whether the request builds sentences on a hint. Such a request gets the cloud's history
+  /// length and, on the device, leaves out the replies to avoid.
   public var isHint: Bool
 
   public init(history: [Turn], pendingPartner: String?, facts: [MemoryFact],
@@ -172,34 +171,26 @@ public struct DraftRequest: Sendable {
     self.isHint = isHint
   }
 
-  /// True when a device-only fact is among the facts.
+  /// Whether a device-only fact is among the facts.
   public var hasPrivateFacts: Bool { facts.contains { $0.tier == .deviceOnly } }
 }
 
-/// The one place the text of a request for replies is written, so what may reach Gemini is
-/// decided, and tested, here.
+/// Writes the text of every request for replies, so what may reach Gemini is decided, and
+/// tested, in one place.
 ///
 /// A request that may reach the cloud never carries:
 /// - a device-only fact;
 /// - a line of the conversation that the user said from a device-only fact, typed, or took
 ///   from their own earlier sentences (`Turn.staysOnDevice`);
-/// - the replies already shown, when a device-only fact was relevant: those were drafted on
-///   the device with that fact in front of the model ("Yes, I took my blood pressure pill."),
-///   so naming them would hand the fact over. Repeats are still removed on the device
-///   (`ReplyParser.parse(excluding:)`).
-/// It carries the last few lines of the conversation (four when the cloud is the model
-/// expected to answer), the shareable facts and the remark being answered.
+/// - the replies already shown, when a device-only fact was relevant: they were drafted with
+///   that fact in front of the model, so naming them would hand it over. Repeats are still
+///   removed on the device (`ReplyParser.parse(excluding:)`).
 ///
-/// The user's typed sentences are no longer sent as examples of how they talk, to either
-/// model: the small one copies examples, and they were only ever in requests pinned to the
-/// device, so replies changed with the route. The habit summary (`StyleProfile`) remains.
+/// The user's typed sentences are not sent as examples of how they talk, to either model:
+/// the small one copies examples.
 public enum DraftPrompt {
   /// Conversation lines sent when the on-device model is expected to answer: the remark and
-  /// the exchange before it. Six were sent until 2026-11-25, and the small model answered
-  /// from them: "Are you warm enough, or should I get another blanket?" got "My pain is
-  /// still strong." from a question two remarks earlier, and a question about the lights got
-  /// "Why did the doctor come?". What a remark needs from before it ("And you?", "Why?") is
-  /// in the exchange it follows.
+  /// the exchange before it. Given more, the small model answers older remarks.
   public static let deviceHistoryLines = 3
   /// Conversation lines sent when the cloud is expected to answer, and for every hint.
   public static let cloudHistoryLines = 4
@@ -210,8 +201,7 @@ public enum DraftPrompt {
   }
 
   /// Device-only facts that were relevant but left out because the request could reach the
-  /// cloud. Counted by the step, not by where the answer came from: when the cloud is asked
-  /// first and the device answers in its place, the device saw the same cloud-safe request.
+  /// cloud. Counted by the step: a device standing in for the cloud saw the same request.
   public static func withheld(_ request: DraftRequest, for step: RoutePlan.Step) -> Int {
     step.mayReachCloud ? request.facts.filter { $0.tier == .deviceOnly }.count : 0
   }

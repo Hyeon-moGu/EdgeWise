@@ -1,14 +1,12 @@
 import EdgewiseCore
 import Foundation
 
-// Test runs that drive the conversation in debug builds only: a live session that prints
-// what was heard and drafted (`-live`), a scripted other person (`-partnerscript`), and a
-// scripted self-test of every kind of request (`-selftest`).
+// Debug-only test runs started by launch arguments: `-live`, `-partnerscript`, `-selftest`.
 #if DEBUG
 extension ConversationViewModel {
-  /// A conversation with a real person speaking, for testing the whole path including the
-  /// microphone: listening starts at once, nod and shake answer, and what was heard, what
-  /// the model wrote and what was said are printed. Launch with `-live`.
+  /// Starts a conversation with a real person speaking, to test the whole path including the
+  /// microphone. Listening starts at once, nod and shake answer, and what was heard, drafted
+  /// and said is printed. Started with `-live`.
   func startLiveTest() async {
     access.setMethod(.nodShake, remembered: false)
     access.setEnabled(true, remembered: false)
@@ -27,12 +25,12 @@ extension ConversationViewModel {
     scriptLineEnded = .now
   }
 
-  /// A scripted other person, for testing the whole conversation without anyone speaking:
-  /// each line appears a few words at a time, as live listening delivers it, then the app
-  /// waits for the user to answer (by nodding, shaking or touch) before the next line.
-  /// Everything but the microphone takes the real path: early drafts, the final draft, the
-  /// answer window, the countdown and speaking. Launch with `-partnerscript`. The lines are
-  /// fictional.
+  /// Plays a scripted other person, to test the whole conversation without anyone speaking.
+  /// Started with `-partnerscript`.
+  ///
+  /// Each fictional line arrives a few words at a time, as live listening delivers it, and
+  /// the next line waits for the user's answer. Everything but the microphone takes the real
+  /// path: early drafts, the final draft, the answer window, the countdown and speaking.
   func runPartnerScript() async {
     access.setMethod(.nodShake, remembered: false)
     access.setEnabled(true, remembered: false)
@@ -77,9 +75,8 @@ extension ConversationViewModel {
     print("[Script] DONE")
   }
 
-  /// Holds a fictional conversation with the real models and prints what comes back and
-  /// how fast, so prompt and routing changes can be checked on a device without anyone
-  /// speaking to it.
+  /// Holds a fictional conversation with the real models and prints what comes back and how
+  /// fast, to check prompt and routing changes. Started with `-selftest`.
   func runSelfTest() async {
     let family = [
       MemoryFact(text: "Has a daughter named Emily who visits on Sundays.", tier: .shareable),
@@ -98,8 +95,7 @@ extension ConversationViewModel {
       ("I got the job!", [], nil, nil),
       ("What do you want for dinner?", [], nil, nil),
       ("Tea or coffee?", [], nil, "Coffee, please."),
-      // Seen on the device with one long session: after tea and coffee, "Yes, I need more
-      // tea." to the window and to what to watch. These must be about the window and TV.
+      // The replies must be about the window and the TV, not the drinks before them.
       ("Should I open the window a little?", [], nil, nil),
       ("What would you like to watch tonight?", [], nil, nil),
       ("Do you want to come to dinner with us on Friday?", [], .no, nil),
@@ -166,9 +162,8 @@ extension ConversationViewModel {
     )
     print("[SelfTest] memory: \(Self.seconds(since: factStart)) s -> \((found ?? []).map { ($0.sensitive ? "[private] " : "") + $0.text })")
 
-    // Remarks whose kind takes more than their first word to read: a leading word, a
-    // question handed back, a suggestion, a request. They run after everything above, with
-    // a history of their own, so the earlier lines stay comparable with older logs.
+    // Remarks whose kind takes more than their first word to read. They have a history of
+    // their own so they do not change the drafts above.
     let kindLines = [
       "So what do you want for dinner?",
       "I'm fine. How about you?",
@@ -207,8 +202,8 @@ extension ConversationViewModel {
     }
 
     // Different replies: the user turned down the on-device draft, so the cloud is asked
-    // first. A device-only fact is relevant here: it must stay out of the cloud request and
-    // be counted, and the tiles already shown (drafted with it) must not be sent either.
+    // first. The device-only fact must stay out of that request and be counted as withheld;
+    // the tiles already shown were drafted with it, so they stay out too.
     let differentLine = "How are you feeling this afternoon? Did you take your medicine?"
     let differentHistory = [Turn(speaker: .partner, text: differentLine)]
     let differentKind = RemarkKind.classify(differentLine)
@@ -238,8 +233,8 @@ extension ConversationViewModel {
       print("[SelfTest]   FAILED: \(error)")
     }
 
-    // What is learned from an answer: a "No" said in words, a "Yes." to news about someone
-    // else, how the user feels today, and plain yes to a question about them.
+    // What is learned from an answer: a no said in words, a yes to news about someone else,
+    // how the user feels today, and a plain yes to a question about them.
     let probes = [
       ("Do you like fish?", "I don't like fish anymore."),
       ("My sister Ann is a nurse, did you know?", "Yes."),

@@ -26,7 +26,7 @@ final class RemarkKindTests: XCTestCase {
   }
 
   func testAChoiceAskedInTwoBreathsIsOneQuestion() {
-    // Heard on the iPad as two sentences when the speaker paused at the comma.
+    // Speech recognition splits a choice in two when the speaker pauses at the comma.
     let remark = "Do you want the lights off? Or a little on?"
     XCTAssertEqual(RemarkKind.classify(remark), .choice)
     XCTAssertEqual(RemarkKind.focus(of: remark), remark)
@@ -41,7 +41,7 @@ final class RemarkKindTests: XCTestCase {
     let asked = "Did you sleep well last night?"
     XCTAssertTrue(RemarkKind.asksTheSame("Did you sleep well last night? I hope you did.",
                                          as: asked))
-    // Heard on the iPad from someone else in the room, right after the question.
+    // A name called by someone else in the room, right after the question.
     XCTAssertTrue(RemarkKind.asksTheSame("Did you sleep well last night? Antonio.", as: asked))
     // The second half changes what is asked.
     XCTAssertFalse(RemarkKind.asksTheSame("Do you want the lights off? Or a little on?",
@@ -59,7 +59,7 @@ final class RemarkKindTests: XCTestCase {
   }
 
   func testAQuestionThatSaysNothingAboutItsKind() {
-    // Found in review, 2026-11-25: a nod would have answered this one.
+    // A nod must not answer a question that asks for a number or a date.
     XCTAssertEqual(RemarkKind.classify("Your pain, on a scale of one to ten?"), .open)
     XCTAssertEqual(RemarkKind.classify("Your date of birth?"), .open)
     XCTAssertEqual(RemarkKind.classify("Your daughter is coming on Sunday?"), .yesNo)
@@ -82,7 +82,7 @@ final class RemarkKindTests: XCTestCase {
   }
 
   func testSoundsAloneAreNotARemark() {
-    // Heard on the iPad between real remarks.
+    // Speech recognition picks these up between real remarks.
     XCTAssertTrue(RemarkKind.isOnlySounds("Oh."))
     XCTAssertTrue(RemarkKind.isOnlySounds("Hmm. Mm."))
     XCTAssertTrue(RemarkKind.isOnlySounds("Mm-hm"))
@@ -168,7 +168,7 @@ final class RemarkKindTests: XCTestCase {
   }
 
   func testShortQuestionsAreReadFromTheirWording() {
-    // Speech recognition left the mark out; these were read as statements, with no YES tile.
+    // Speech recognition leaves the mark out; read as statements, these get no YES tile.
     assertKinds([
       ("Want some water", .yesNo),
       ("You okay", .yesNo),
@@ -240,7 +240,6 @@ final class RemarkKindTests: XCTestCase {
   // MARK: - Leading words and names
 
   func testLeadingWordsDoNotDecideTheKind() {
-    // Found by running the old rules: each of these was read as yes or no.
     assertKinds([
       ("So what did the doctor say?", .open),
       ("Well, what do you want for dinner?", .open),
@@ -298,7 +297,6 @@ final class RemarkKindTests: XCTestCase {
   // MARK: - Questions handed back and suggestions
 
   func testTheQuestionHandedBackIsOpen() {
-    // Found by running the old rules: "How about you?" was read as yes or no.
     assertKinds([
       ("I'm fine. How about you?", .open),
       ("What about you?", .open),
@@ -427,8 +425,7 @@ final class RemarkKindTests: XCTestCase {
   // MARK: - Remarks that only look like questions
 
   func testRemarksThatEndLikeATagStayStatements() {
-    // Found by running the tag rule on everyday remarks: any sentence that ended in an
-    // auxiliary and a subject was read as a yes-or-no question.
+    // Each ends in an auxiliary and a subject, the shape of a tag question.
     assertKinds([
       ("I did it!", .statement),
       ("Let's do it.", .statement),
@@ -478,8 +475,7 @@ final class RemarkKindTests: XCTestCase {
   }
 
   func testAfterALeadingWordAnAnswerOrAStoryIsNotAQuestion() {
-    // Found by running the leading-word rule on answers: without a question mark each of
-    // these was read as an open question.
+    // Once the leading word is off, each starts with a question word.
     assertKinds([
       ("Yes, when Emily gets here.", .statement),
       ("Sure, why not.", .statement),

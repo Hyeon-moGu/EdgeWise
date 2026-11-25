@@ -22,8 +22,6 @@ final class StyleStore: ObservableObject {
   /// A description of habits only (length, contractions, politeness); safe for either model.
   var summary: String? { StyleProfile.describe(samples) }
 
-  /// A few of the user's own sentences; only ever given to the on-device model.
-
   func add(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }

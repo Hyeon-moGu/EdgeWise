@@ -2,52 +2,31 @@ import Foundation
 
 /// Choosing what to say with only two signals, yes and no.
 ///
-/// The signals keep one meaning throughout, the one a nurse or a family member reads in them:
-/// a nod is yes and a shake is no. Nothing moves by itself and nothing has to be timed. (Tried
-/// on a device, a highlight that moved on its own was too fast, wandered into the buttons, and
-/// turned a nod into "say whatever is lit", which once said a NO reply to a yes-or-no question.)
+/// A nod always means yes and a shake no. Nothing moves by itself, so a nod never means "say
+/// whatever is lit".
+/// - **Yes-or-no question:** yes says the yes reply, no the no reply. If both are taken back,
+///   the other replies are offered as below.
+/// - **Otherwise:** one item at a time is offered ("Say this?"); yes says it, no offers the
+///   next. Where nothing needs an answer, nothing is offered until a no asks.
 ///
-/// - **A yes-or-no question was asked** (there is a yes tile and a no tile): a yes signal
-///   says the yes reply, a no signal says the no reply. The opposite signal takes either one
-///   back, and the question can then be answered again. Once both have been taken back ("not
-///   yes, and not no either") the other replies are offered one at a time, as below, without
-///   yes and no.
-/// - **Anything else**: one item at a time is offered, "Say this?". A yes says it; a no offers
-///   the next. The replies come first, then the other items (the way out, "None of these"),
-///   then the first again. This is two-signal partner-assisted scanning, with the app as the
-///   partner who reads out the choices.
-/// - **No replies on screen** (the user has just spoken), **or replies to something that asks
-///   for no answer** (a statement, the phrases shown before anyone has spoken): nothing is
-///   offered, so a yes does nothing. A no offers the first item.
-///
-/// A yes never says the reply that answers no: outside a yes-or-no question answered directly
-/// (where the no signal says it) that reply is never offered.
-///
-/// Whatever says something aloud is first shown as about to be said, and the opposite signal
-/// takes it back (see `AnswerSignals`). Items that say nothing (opening a list, going back,
-/// asking for other replies) are chosen at once. Signals are ignored for a moment after the
-/// replies change, so a nod made while listening does not answer a question that has only
-/// just appeared.
+/// This is two-signal partner-assisted scanning, with the app as the partner who reads out
+/// the choices. A yes never says the no reply. Whatever is spoken is armed first and the
+/// opposite signal takes it back (see `AnswerSignals`); signals are ignored briefly after the
+/// replies change.
 public struct GestureSelection: Sendable {
   /// What can be chosen right now, in the order it is offered.
   public struct Targets: Equatable, Sendable {
     public var ids: [String]
-    /// How many of `ids`, from the front, are replies. The rest are other items (a way out).
+    /// How many of `ids`, from the front, are replies; the rest are other items.
     public var replyCount: Int
     /// The replies that say yes and no to a yes-or-no question; nil when none was asked.
     public var yes: String?
     public var no: String?
-    /// Items that say nothing aloud (opening a list, going back): a yes chooses them at once,
-    /// without the moment to take it back.
+    /// Items that say nothing aloud, so a yes chooses them without arming.
     public var immediate: Set<String>
-    /// An item a no chooses at once instead of offering the next one: passing on a single
-    /// offer (the question back, offered after a yes-or-no question was answered). It is
-    /// never offered itself.
+    /// An item a no chooses to pass on a single offer; it is never offered itself.
     public var skip: String?
-    /// True when nothing is put on offer until a no asks for it. A nod is how people take in
-    /// a statement ("Emily is coming on Sunday."), and it is made out of habit in front of a
-    /// screen nobody is talking to; with a reply already on offer that nod would say it. On
-    /// the iPad the idle app said "Hi, how are you?" to an empty room this way (2026-11-25).
+    /// Whether nothing is offered until a no asks, so a habitual nod cannot say a reply.
     public var waitsForNo: Bool
 
     public init(ids: [String] = [], replyCount: Int = 0, yes: String? = nil, no: String? = nil,
@@ -67,7 +46,7 @@ public struct GestureSelection: Sendable {
     case armed(String)
     /// The countdown was taken back.
     case cancelled
-    /// A different item is now the one offered, because the user asked for the next one.
+    /// A different item is now on offer.
     case offered(String?)
     /// Chosen: say it, or do it.
     case select(String)
@@ -76,15 +55,14 @@ public struct GestureSelection: Sendable {
   /// How long signals are ignored after the replies change or an answer is taken back.
   public var settleTime: TimeInterval = 0.6
 
-  /// The item being offered when items are gone through one at a time. Nil while a
-  /// yes-or-no question is being answered directly, and while nothing has been asked for.
+  /// The item on offer, if any.
   public private(set) var offered: String?
   /// The item about to be chosen.
   public private(set) var pending: String?
 
   private var targets = Targets()
   private var signals: AnswerSignals
-  /// The user took a yes back, took a no back: with both, neither is the answer.
+  /// With both a yes and a no taken back, neither is the answer.
   private var rejectedYes = false
   private var rejectedNo = false
   private var ignoreUntil: TimeInterval = 0
@@ -99,7 +77,7 @@ public struct GestureSelection: Sendable {
     set { signals.confirmDelay = newValue }
   }
 
-  /// True when a yes or a no answers the other person's question straight away.
+  /// Whether a yes or a no answers the other person's question directly.
   public var answersDirectly: Bool {
     guard !(rejectedYes && rejectedNo), let yes = targets.yes, let no = targets.no else {
       return false
@@ -109,9 +87,7 @@ public struct GestureSelection: Sendable {
 
   // MARK: - What is on screen
 
-  /// The things that can be chosen changed (the ids carry the replies' words, so new words
-  /// are new targets). Starts again from the top; an answer that was waiting pointed at
-  /// something that is no longer there, so it is dropped.
+  /// Replaces what can be chosen, drops a waiting answer and starts again from the top.
   public mutating func setTargets(_ new: Targets, at time: TimeInterval) {
     guard new != targets else { return }
     targets = new
@@ -119,37 +95,35 @@ public struct GestureSelection: Sendable {
     pending = nil
     rejectedYes = false
     rejectedNo = false
-    // With no replies on screen nothing is offered, so a nod made out of habit after
-    // speaking does nothing.
     offered = (answersDirectly || targets.replyCount == 0 || targets.waitsForNo) ? nil
       : order.first
     ignoreUntil = time + settleTime
   }
 
-  /// Signals stop counting (someone is talking, a sheet is open). A waiting answer is dropped.
+  /// Stops signals counting and drops a waiting answer.
   public mutating func suspend() {
     signals.reset()
     pending = nil
   }
 
-  /// Signals count again, after the usual moment to settle.
+  /// Lets signals count again after the usual moment to settle.
   public mutating func resume(at time: TimeInterval) {
     ignoreUntil = time + settleTime
   }
 
   // MARK: - Signals
 
-  /// A nod or a shake was recognised.
+  /// Handles a recognised nod or shake.
   public mutating func handle(_ signal: AnswerSignals.Signal, at time: TimeInterval) -> [Event] {
     guard time >= ignoreUntil, !targets.ids.isEmpty else { return [] }
     return apply(signals.handle(signal, at: time, noSpeaks: answersDirectly), at: time)
   }
 
-  /// Time passing: gives the answer once it has waited long enough. Nothing else moves.
+  /// Gives the waiting answer once it has waited long enough.
   public mutating func tick(at time: TimeInterval) -> [Event] {
     guard let effect = signals.tick(at: time) else { return [] }
     if effect == .cancel {
-      // Found long overdue (frames stopped arriving): dropped, not a decision by the user.
+      // Long overdue: dropped, but not a rejection by the user.
       pending = nil
       return [.cancelled]
     }
@@ -163,13 +137,12 @@ public struct GestureSelection: Sendable {
       case let .arm(signal):
         let direct = answersDirectly
         let target = direct ? (signal == .yes ? targets.yes : targets.no) : offered
-        // `order` never offers the no reply; this keeps a yes from ever saying it.
+        // A second guard, after `order`, against a yes saying the no reply.
         guard let target, direct || target != targets.no else {
           signals.reset()
           continue
         }
         if !direct, targets.immediate.contains(target) {
-          // Says nothing aloud, so there is nothing to take back: done at once.
           signals.reset()
           pending = nil
           ignoreUntil = time + settleTime
@@ -187,24 +160,20 @@ public struct GestureSelection: Sendable {
         events.append(.cancelled)
         ignoreUntil = time + settleTime
         if direct, rejectedYes, rejectedNo {
-          // Neither yes nor no: go through the other replies one at a time.
           offered = order.first
           events.append(.offered(offered))
         }
 
       case let .commit(signal):
         if let chosen = pending {
-          // A yes, or a no that answers a yes-or-no question.
           pending = nil
           ignoreUntil = time + settleTime
           events.append(.select(chosen))
         } else if signal == .no, let skip = targets.skip, targets.ids.contains(skip) {
-          // "Not this one" when there is only this one: pass on it.
           offered = nil
           ignoreUntil = time + settleTime
           events.append(.select(skip))
         } else if signal == .no, let next = next(after: offered) {
-          // "Not this one": offer the next.
           offered = next
           events.append(.offered(next))
         }
@@ -213,9 +182,7 @@ public struct GestureSelection: Sendable {
     return events
   }
 
-  /// The order items are offered in: the replies, then the other items. The no reply is
-  /// never in it (a yes must not say no), and once a yes-or-no question was answered
-  /// "neither", the yes reply is not either.
+  /// The replies, then the other items, never the no reply (nor yes after "neither").
   private var order: [String] {
     let replies = targets.ids.prefix(max(0, min(targets.replyCount, targets.ids.count)))
     let others = targets.ids.dropFirst(replies.count)

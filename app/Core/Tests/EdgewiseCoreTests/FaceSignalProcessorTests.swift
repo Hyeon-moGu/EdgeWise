@@ -47,7 +47,7 @@ final class FaceSignalProcessorTests: XCTestCase {
   }
 
   func testAfterTheUserHasSpokenANodDoesNotCallForHelp() {
-    // Only the buttons are on screen, Help first. This used to say the help phrase.
+    // Only the buttons are on screen, Help first.
     var motion = Motion()
     motion.hold(1.5)
     motion.nod()

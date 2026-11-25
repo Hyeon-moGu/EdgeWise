@@ -33,8 +33,8 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testAYesOrNoQuestionAndAChoiceGetOnlyWhatTheyName() {
-    // A fact on the same topic does not change a yes or a no; it only pinned the request to
-    // the device and turned up in the other tiles (review, 2026-11-25).
+    // A fact on the same topic does not change a yes or a no; it would only keep the request
+    // on the device and turn up in the other tiles.
     XCTAssertEqual(picked("Did you take your medicine?"), [])
     XCTAssertEqual(picked("Are you in pain?"), [])
     XCTAssertEqual(picked("Are you thirsty?"), [])
@@ -49,7 +49,6 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testAFactStaysOutOfWhatItIsNotAbout() {
-    // Seen on 2026-11-25: "Tea is my dinner choice." and "Mariners music, please play.".
     XCTAssertEqual(picked("What do you want for dinner?"), [])
     XCTAssertEqual(picked("Do you want soup or a sandwich for lunch?"), [])
     XCTAssertEqual(picked("Can you tell me what you ate today?"), [])
@@ -79,7 +78,6 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testSmallTalkBringsNothing() {
-    // Measured before the rewrite: embedding distance alone put the medication fact here.
     XCTAssertEqual(picked("How was your day?"), [])
     XCTAssertEqual(picked("Can you pass me the remote?"), [])
   }
@@ -109,8 +107,8 @@ final class FactRankerTests: XCTestCase {
   // MARK: - Words that must not connect a remark to a fact
 
   func testWordsAboutTimeAndFramingBringNothing() {
-    // Measured before: the diagnosis came with a greeting, the Mariners with "love" and the
-    // tiredness fact with "late".
+    // Each remark shares a word with a fact: "years" the diagnosis, "love" the Mariners and
+    // "late" the tiredness fact.
     XCTAssertEqual(picked("Happy new year!"), [])
     XCTAssertEqual(picked("I love you."), [])
     XCTAssertEqual(picked("Sorry I'm late."), [])
@@ -118,13 +116,11 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testFeelLikeIsNotHealthTalk() {
-    // Measured before: both sent the riluzole and tiredness facts.
     XCTAssertEqual(picked("Do you feel like going out?"), [])
     XCTAssertEqual(picked("I feel like pizza tonight."), [])
   }
 
   func testFeelAboutTheGameBringsOnlyTheMarinersFact() {
-    // Measured before: the riluzole and tiredness facts came along with the Mariners fact.
     XCTAssertEqual(picked("How do you feel about the game?"), [mariners.text])
   }
 
@@ -186,8 +182,7 @@ final class FactRankerTests: XCTestCase {
   }
 
   func testWordsThatOnlyStartAlikeAreNotTheSameWord() {
-    // With the first four letters as the test, "heart" met "hearing" and "election" met
-    // "electrician" (2026-11-25).
+    // "heart" starts like "hearing" and "election" like "electrician", both in the profile.
     XCTAssertEqual(found("Did you take your heart pill?"), [])
     XCTAssertEqual(found("Did you see the news about the election?"), [])
     XCTAssertFalse(FactRanker.sameWord("pain", "paint"))

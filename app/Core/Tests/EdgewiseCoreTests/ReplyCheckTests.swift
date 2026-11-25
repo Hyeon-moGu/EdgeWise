@@ -17,7 +17,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testTheRequestsOwnWordingIsNeverSpoken() {
-    // B10: "The user wants tea." would be said aloud as if someone else were talking.
+    // "The user wants tea." would be said aloud as if someone else were talking.
     for role in [SlotRole.yes, .no, .ask, .answer, .hinted] {
       XCTAssertNil(check("The user wants tea.", role), role.rawValue)
     }
@@ -30,7 +30,7 @@ final class ReplyCheckTests: XCTestCase {
   // MARK: - YES and NO hold what their label says
 
   func testAYesTileNeverOpensWithNo() {
-    // B01: a nod speaks the YES tile.
+    // A nod speaks the YES tile.
     let remark = "Did you take your medicine?"
     XCTAssertNil(check("No, I forgot it.", .yes, remark: remark))
     XCTAssertNil(check("Nope, not yet.", .yes, remark: remark))
@@ -48,7 +48,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testANoThatAgreesStaysOnTheYesTile() {
-    // B20: "no" followed by problem, worries and the like agrees.
+    // "No" followed by problem, worries and the like agrees.
     XCTAssertEqual(check("No problem.", .yes, remark: "Can you wait a minute?"), "No problem.")
     XCTAssertEqual(check("No worries, take your time.", .yes, remark: "Can you wait a minute?"),
                    "No worries, take your time.")
@@ -83,7 +83,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testANoTileNeverOpensWithYes() {
-    // B02: a shake speaks the NO tile.
+    // A shake speaks the NO tile.
     let remark = "Do you want to come to dinner with us on Friday?"
     for line in ["Yes, I would love to come.", "Yeah, sure.", "Yep, I'll be there.", "Yup."] {
       XCTAssertNil(check(line, .no, remark: remark), line)
@@ -107,7 +107,6 @@ final class ReplyCheckTests: XCTestCase {
   // MARK: - The ASK tile asks
 
   func testAYesOrNoInFrontOfAnOpenAnswerOrAChoiceIsTakenOff() {
-    // Seen in every live session on the iPad (2026-11-25).
     XCTAssertEqual(check("Yes, I want soup.", .answer, remark: "What would you like for lunch?"),
                    "I want soup.")
     XCTAssertEqual(check("Yes, something healthy.", .answer), "Something healthy.")
@@ -129,7 +128,6 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testAnAskTileIsAQuestion() {
-    // B03: a statement under the ASK label.
     XCTAssertNil(check("I want to know more.", .ask))
     XCTAssertNil(check("Tell me about it.", .ask))
     // The same line is fine in a slot that is not a question.
@@ -143,7 +141,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testShortAndUnmarkedQuestionsStayOnTheAskTile() {
-    // B16: each ends in a question mark; "feel" is not a medical word.
+    // Each ends in a question mark; "feel" is not a medical word.
     for line in ["Tired?", "Why?", "How do you feel now?", "Celebrate?"] {
       XCTAssertEqual(check(line, .ask, remark: "I got the job!", context: []), line)
     }
@@ -154,7 +152,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testTheUserIsNeverAskedHowTheyFeel() {
-    // B04, measured in 7 of 10 device logs: only the user knows whether they are tired.
+    // Only the user knows whether they are tired.
     let remark = "How are you feeling this afternoon? Did you take your medicine?"
     for line in ["Am I tired?", "Am I tired yet?", "Am I tired again?",
                  "Am I tired this afternoon?", "Am I hungry?", "Am I cold?"] {
@@ -169,7 +167,7 @@ final class ReplyCheckTests: XCTestCase {
                                         "Why do you ask?", "I'm not sure."])
   }
 
-  // MARK: - Seen in the 360 drafts of 2026-11-25
+  // MARK: - Speaking from the user's side
 
   func testTheUserIsNotAskedWhatTheyDid() {
     let medicine = "Did you take your medicine?"
@@ -249,7 +247,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testAmIQuestionsTheOtherPersonCanAnswerStay() {
-    // B22: only "am I" with a feeling is dropped.
+    // Only "am I" with a feeling is dropped.
     XCTAssertEqual(check("Am I late for dinner?", .ask), "Am I late for dinner?")
     XCTAssertEqual(check("Am I coming with you?", .ask), "Am I coming with you?")
     XCTAssertEqual(check("Are you tired?", .ask), "Are you tired?")
@@ -257,7 +255,7 @@ final class ReplyCheckTests: XCTestCase {
 
   // MARK: - A medical question out of nowhere
 
-  /// The turns of selftest-1124-014058 up to the dinner question.
+  /// A self-test conversation up to the dinner question.
   private let dinnerHistory = [
     Turn(speaker: .partner, text: "Emily called. Do you want to go to the Mariners game on"
            + " Sunday, or have lunch at home?"),
@@ -273,8 +271,8 @@ final class ReplyCheckTests: XCTestCase {
   ]
 
   func testAMedicalQuestionUnderADinnerQuestionIsDropped() {
-    // B05, measured: the medicine came from a remark four turns earlier, not from the dinner
-    // question, the news before it or a remembered fact.
+    // The medicine would come from a remark four turns earlier, not from the dinner question,
+    // the news before it or a remembered fact.
     let remark = "What do you want for dinner?"
     let context = ReplyCheck.context(history: dinnerHistory, pendingPartner: nil, facts: [])
     XCTAssertEqual(context, ["I got the job!"])
@@ -297,7 +295,6 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testAMedicalQuestionStaysWhenTheRemarkIsAboutHealth() {
-    // B14: the remark itself is about medicine.
     let history = Array(dinnerHistory.prefix(6))
     let remark = "How are you feeling this afternoon? Did you take your medicine?"
     let context = ReplyCheck.context(history: history, pendingPartner: nil, facts: [])
@@ -306,7 +303,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testACallbackToThePreviousRemarkStays() {
-    // B15: there is no general drift rule; a callback and a drift look the same in words.
+    // There is no general drift rule: a callback and a drift look the same in words.
     let history = Array(dinnerHistory.prefix(3))
     let remark = "Great. Do you want me to get tickets near the front?"
     let context = ReplyCheck.context(history: history, pendingPartner: nil, facts: [])
@@ -317,7 +314,7 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testAMedicalQuestionStaysAfterAnExchangeAboutMedicine() {
-    // B23: the remark says "it", the exchange before it says what "it" is.
+    // The remark says "it", the exchange before it says what "it" is.
     let history = [Turn(speaker: .partner, text: "Did you take your medicine?"),
                    Turn(speaker: .user, text: "No, I forgot.")]
     let remark = "Okay. Do you want it now?"
@@ -376,7 +373,6 @@ final class ReplyCheckTests: XCTestCase {
   // MARK: - Near duplicates
 
   func testTheSameRefusalInOtherWordsIsANearDuplicate() {
-    // B06, measured.
     XCTAssertTrue(ReplyCheck.isNearDuplicate("No, I cannot come.", "No, I will not come."))
     XCTAssertTrue(ReplyCheck.isNearDuplicate("No, I can't come.", "No, I won’t come."))
     XCTAssertFalse(ReplyCheck.isNearDuplicate("I cannot join dinner.", "I cannot attend dinner."))
@@ -384,14 +380,12 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testOneDifferentWordIsNotANearDuplicate() {
-    // B12, measured.
     XCTAssertFalse(ReplyCheck.isNearDuplicate("It was quiet.", "It was busy."))
     XCTAssertFalse(ReplyCheck.isNearDuplicate("I want pasta.", "I want pizza."))
     XCTAssertFalse(ReplyCheck.isNearDuplicate("My day was okay.", "My day was good."))
   }
 
   func testWordsThatOnlyStartAlikeAreNotNearDuplicates() {
-    // Different things to say, although the words begin with the same letters.
     for (one, two) in [("I need rest.", "I need the restroom."),
                        ("I need a bath.", "I need the bathroom."),
                        ("Maybe next week.", "Maybe next weekend."),
@@ -410,13 +404,12 @@ final class ReplyCheckTests: XCTestCase {
   }
 
   func testOppositeAnswersAreNotNearDuplicates() {
-    // B13, measured: the same words, but one says yes and the other no.
+    // The same words, but one says yes and the other no.
     XCTAssertFalse(ReplyCheck.isNearDuplicate("Yes, I want front seats.",
                                               "No, I don’t need front seats."))
   }
 
   func testRepliesWithNoContentWordAreNeverNearDuplicates() {
-    // B17, measured.
     let first = ["No.", "Not today.", "No, thank you.", "No, sorry."]
     let second = ["No, I can’t come.", "No, I’m busy.", "No, I’ll stay home.",
                   "No, I don’t want to."]

@@ -1,9 +1,10 @@
 #if DEBUG
   import UIKit
 
-  /// Design-review helper for debug builds: launching with `-snapshot <name>` shows a canned
-  /// screen and saves a PNG of the window to the app's Documents folder, so the layout can be
-  /// checked on a real device without a simulator.
+  /// Saves PNGs of the window for design review in debug builds.
+  ///
+  /// Launching with `-snapshot <name>` shows a canned screen and saves it to the app's
+  /// Documents folder, so the layout can be checked on a device without a simulator.
   enum Snapshot {
     static var requested: String? {
       let arguments = ProcessInfo.processInfo.arguments
@@ -20,8 +21,7 @@
       return arguments[index + 1] == "light" ? .light : .dark
     }
 
-    /// Saves the live screen as snapshot-live.png whenever the Mac posts a Darwin
-    /// notification, so a live test can be looked at from the Mac without touching the iPad:
+    /// Saves the screen as snapshot-live.png whenever a Mac posts a Darwin notification:
     /// `xcrun devicectl device notification post --device … --name com.edgewise.hm.capture`.
     static func listenForCaptureRequests() {
       CFNotificationCenterAddObserver(

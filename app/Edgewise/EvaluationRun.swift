@@ -2,19 +2,16 @@
   import Foundation
   import UIKit
 
-  /// Asks the real models the fixed questions of `EvaluationBank` several times, scores every
-  /// draft with `DraftAudit`, and prints the summary table after each run and at the end.
-  /// Started with `-evaluate [-runs N]` (`tools/device.sh evaluate`). Every line is
-  /// fictional.
+  /// Asks the real models the fixed, fictional questions of `EvaluationBank`, scores every
+  /// draft with `DraftAudit` and prints a summary table. Started with `-evaluate [-runs N]`.
   ///
-  /// The raw model text is printed after each item ("[Eval] raw:"), so a log can be scored
-  /// again on the Mac after the audit's rules change, and two logs compared question by
-  /// question (`LoggedDraftAuditTests`).
+  /// The raw model text of each item is printed ("[Eval] raw:"), so a log can be scored again
+  /// after the audit's rules change (`LoggedDraftAuditTests`).
   @MainActor
   enum EvaluationRun {
     static func run(engine: ReplyEngine, runs: Int) async {
-      // The style learned from what was typed on this iPad would make two runs differ for
-      // reasons the bank does not control.
+      // A style learned from the user's typing would make runs differ for reasons the bank
+      // does not control.
       engine.setStyle(summary: nil)
       ReplyEngine.hintsStayOnDevice = ProcessInfo.processInfo.arguments.contains("-hintdevice")
       ReplyEngine.usesTrialWording = ProcessInfo.processInfo.arguments.contains("-trialwording")
@@ -42,7 +39,7 @@
         for probe in heldOut ? [] : EvaluationBank.memoryProbes {
           memory.append(await learn(probe, run: run, engine: engine))
         }
-        // A table after every run, so a hang late in the evaluation does not lose it all.
+        // A table after every run, so a hang late in the evaluation does not lose the results.
         if run < runs {
           for line in EvaluationSummary.lines(drafts: drafts, memory: memory).prefix(14) {
             print("[Eval] after run \(run): \(line)")
@@ -79,7 +76,7 @@
       var avoid: [String] = []
       if item.mode == .different {
         // The draft the user turned down. Without it there is nothing to differ from, so the
-        // item counts as failed rather than as an ordinary draft.
+        // item fails rather than counting as an ordinary draft.
         let firstDraft = try? await engine.suggest(history: history, pendingPartner: pending,
                                                    kind: kind, direction: nil, facts: facts,
                                                    avoid: [], onPartial: { _ in })
@@ -155,7 +152,7 @@
     }
   }
   /// Writes the question back for fictional yes-or-no exchanges, to check the wording of
-  /// `QuestionBack` on the device. Started with `-questionback`.
+  /// `QuestionBack`. Started with `-questionback`.
   @MainActor
   enum QuestionBackTrial {
     static let pairs: [(remark: String, answer: String)] = [

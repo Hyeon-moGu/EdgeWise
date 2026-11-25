@@ -4,11 +4,11 @@ import Foundation
 public struct FaceSample: Equatable, Sendable {
   /// Seconds, on any steady clock.
   public let time: TimeInterval
-  /// Head angle up and down in radians (looking down is negative).
+  /// Head angle up and down in radians; looking down is negative.
   public let pitch: Double
   /// Head angle left and right in radians, continuous.
   public let yaw: Double
-  /// False when no face is in view; the other values mean nothing then.
+  /// Whether a face is in view; when it is not, the other values mean nothing.
   public let tracked: Bool
 
   public init(time: TimeInterval, pitch: Double, yaw: Double, tracked: Bool) {
@@ -20,9 +20,8 @@ public struct FaceSample: Equatable, Sendable {
 }
 
 /// Everything between a face reading and "say this": recognising the movement, deciding
-/// whether signals count right now, and choosing. It lives here, away from the camera and
-/// the screen, so the whole path can be run on a Mac against made-up movements or against a
-/// recording of real ones.
+/// whether signals count right now, and choosing. Kept apart from the camera and the screen,
+/// it runs as well on made-up movements or a recording of real ones.
 public struct FaceSignalProcessor: Sendable {
   public struct Output: Equatable, Sendable {
     /// What was recognised in this reading, whether or not it was allowed to count.
@@ -36,12 +35,12 @@ public struct FaceSignalProcessor: Sendable {
     set { head.threshold = newValue }
   }
 
-  /// Beyond this the face points too nearly straight up or down for left-right to be read
-  /// (lying back under the device, or bent over a device lying flat): signals stop.
+  /// The steepest pitch at which signals are read. Beyond it, as when lying back under the
+  /// device or bent over one lying flat, left and right cannot be told apart reliably.
   public var steepLimit = 65.0 * .pi / 180
 
   public private(set) var selection: GestureSelection
-  /// True while the face is in view but pointing too steeply for signals to be read.
+  /// Whether the face is in view but pointing too steeply for signals to be read.
   public private(set) var isSteep = false
 
   private var head = HeadGestureRecognizer()
@@ -63,9 +62,9 @@ public struct FaceSignalProcessor: Sendable {
 
   /// Feeds one reading.
   ///
-  /// - Parameter open: whether signals may count right now. They do not while the other
-  ///   person is talking, while replies are being drafted, while the app itself is speaking
-  ///   or while something covers the screen: a nod while listening is not an answer.
+  /// - Parameter open: Whether signals may count right now. They do not while the other
+  ///   person is talking, replies are being drafted, the app is speaking or something covers
+  ///   the screen: a nod while listening is not an answer.
   public mutating func process(_ sample: FaceSample, open: Bool) -> Output {
     lastTime = sample.time
     guard sample.tracked else {
@@ -101,7 +100,7 @@ public struct FaceSignalProcessor: Sendable {
     return Output(recognised: signal, events: events)
   }
 
-  /// Signals stopped counting: an answer that was waiting is dropped.
+  /// Stops signals counting and drops a waiting answer.
   private mutating func stop() -> [GestureSelection.Event] {
     accepting = false
     guard selection.pending != nil else { return [] }

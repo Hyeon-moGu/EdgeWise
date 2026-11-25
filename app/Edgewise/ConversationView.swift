@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The whole conversation on one screen, built for eye gaze with Dwell Control: few targets,
-/// all large, nothing scrolls. What the four reply tiles hold follows the kind of remark being
-/// answered; the third is always a question back and the fourth is always the way out, so the
-/// user can learn where to look instead of reading every tile.
+/// The conversation on one screen, built for eye gaze with Dwell Control: few large targets
+/// and nothing that scrolls.
+///
+/// The tiles follow the kind of remark being answered. The third is always a question back
+/// and the fourth the way out, so the user learns where to look instead of reading each tile.
 struct ConversationView: View {
   @ObservedObject var model: ConversationViewModel
   @Environment(\.horizontalSizeClass) private var sizeClass
@@ -27,8 +28,7 @@ struct ConversationView: View {
   /// True for a few seconds after Listen is turned on mid-conversation.
   @State private var announcingListening = false
   @State private var listeningNoticeTask: Task<Void, Never>?
-  /// Off by default: seconds and "Ready before they finished" are for demonstrations, set
-  /// in Memory > Activity.
+  /// Shows seconds and "Ready before they finished"; off by default, for demonstrations.
   @AppStorage("showRouteDetails") private var showRouteDetails = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ScaledMetric(relativeTo: .title) private var scaledCardHeight: CGFloat = 248
@@ -41,8 +41,8 @@ struct ConversationView: View {
   /// iPhone-width layout: same controls, action rail moves to the bottom.
   private var compact: Bool { sizeClass == .compact }
 
-  // The body is built in three layers (layout, scanning, presentations). As one chain of
-  // modifiers it was more than the Swift type checker would resolve.
+  // Built in three layers (layout, scanning, presentations): as one chain of modifiers the
+  // body is more than the type checker resolves.
   var body: some View {
     presented
   }
@@ -81,26 +81,25 @@ struct ConversationView: View {
     .animation(.snappy(duration: 0.22), value: handsFreeMenu)
   }
 
-  /// Nods and shakes go through what is in the middle of the screen one item at a time,
-  /// with a bar under the tiles as the way out, and never through the buttons at the side.
+  /// Whether nods and shakes offer the middle of the screen one item at a time, with a bar
+  /// under the tiles as the way out and the side buttons left out.
   private var usesLadder: Bool {
     model.access.isEnabled && model.access.method.usesFace
   }
 
-  /// True while a sheet, the camera or the introduction covers the conversation.
   private var isCovered: Bool {
     sheet != nil || showCamera || showPhotoNotice || showOnboarding || confirmingStartOver
   }
 
-  /// Scanning: keep the list of selectable things current, run the one that is chosen, and
-  /// stop moving the highlight while something covers the screen.
+  /// Keeps the scan targets current, runs the one chosen, and pauses while something covers
+  /// the screen.
   private var scanned: some View {
     layout
       .onChange(of: model.replies) {
         choosingMore = false
         handsFreeMenu = false
         #if DEBUG
-          // The design capture of the list puts its replies on screen after it opens.
+          // New replies close the list, so the "menu" capture opens it again.
           if Snapshot.requested == "menu" { handsFreeMenu = true }
         #endif
       }
@@ -314,9 +313,8 @@ struct ConversationView: View {
     }
   }
 
-  /// The card keeps one height whatever it holds, so the tiles below it never move: people
-  /// reach for a tile by where it was, and a grid that shifted with every status line broke
-  /// that (its top edge sat at four different heights across the design captures).
+  /// One height whatever the card holds, so the tiles below never move: people reach for a
+  /// tile by where it was.
   private var cardHeight: CGFloat? {
     compact ? nil : min(scaledCardHeight, 340)
   }
@@ -381,9 +379,8 @@ struct ConversationView: View {
     }
   }
 
-  /// The sentence the user just said, large, labelled for the partner. The sentence itself
-  /// is plain text: with gaze and Dwell, reading a large button would press it. Saying it
-  /// again and keeping it as a phrase are two small buttons beside it.
+  /// The sentence the user just said, large and labelled for the partner. It is plain text,
+  /// not a button: with gaze and Dwell, reading a large button would press it.
   private func messageWindow(_ spoken: String) -> some View {
     HStack(alignment: .center, spacing: 12) {
       Text("I said")
@@ -455,7 +452,6 @@ struct ConversationView: View {
   /// promise that the words stay on the iPad, because a cloud request carries recent lines.
   private static let listeningNotice = "Listening. What you say appears here as text."
 
-  /// Shows the listening notice for a few seconds after Listen is turned on.
   private func announceListening(_ on: Bool) {
     listeningNoticeTask?.cancel()
     announcingListening = on
@@ -491,11 +487,9 @@ struct ConversationView: View {
     let replies = model.replies
     let thinking = model.isThinking && !model.keepsTilesWhileThinking
     let placed = replies.contains { $0.slot != nil }
-    // With nods and shakes a yes-or-no question is answered straight away, so the question
-    // back and "Not sure" in the lower tiles could never be chosen: they are left out, and
-    // only yes and no are shown. "I'm not sure." is behind "None of these"; a question to
-    // ask back is offered after the answer when that is turned on (Access). A sentence of
-    // the user's own from last time stays.
+    // With nods and shakes a yes-or-no question is answered at once, so the lower tiles could
+    // never be chosen and only yes and no are shown; "I'm not sure." is behind "None of
+    // these". A sentence of the user's own from last time stays.
     let onlyYesAndNo = usesLadder && Array(model.pendingRoles.prefix(2)) == [.yes, .no]
     return (0 ..< 4).map { index in
       let reply = placed ? replies.first { $0.slot == index }
@@ -606,7 +600,7 @@ struct ConversationView: View {
                         needsPaging: needsPaging, pages: pages, current: current)
   }
 
-  /// Saved phrases: spoken as stored, no model involved. Nothing needs scrolling.
+  /// Saved phrases, spoken as stored without a model.
   private func phraseBoard(page: Int) -> some View {
     let layout = phraseLayout(page: page)
     let gap: CGFloat = compact ? 10 : 16
@@ -651,9 +645,8 @@ struct ConversationView: View {
 
   // MARK: - Other choices (hands-free)
 
-  /// What "None of these" opens, for someone answering with nods and shakes when none of the
-  /// replies fits. Asking for a yes-or-no question is what ICU nurses are taught to do with a
-  /// patient whose answers are nods: turn the question into ones a nod can answer.
+  /// What "None of these" opens when no reply fits and the user answers with nods and shakes.
+  /// Asking for a yes-or-no question turns the conversation into one a nod can answer.
   private enum MenuItem: String {
     case unsure, different, yesNo, phrases, help
 
@@ -691,11 +684,10 @@ struct ConversationView: View {
     var speaks: Bool { self == .unsure || self == .yesNo || self == .help }
   }
 
-  /// The four items behind "None of these". What is said aloud comes first: after a
-  /// yes-or-no question that is "I'm not sure.", which a nod and a shake cannot say (they
-  /// answer yes and no, and the not-sure tile is left out); otherwise it asks for a question
-  /// that can be answered that way. "Different replies" is second, so two nods in a row do
-  /// not send the conversation to the cloud.
+  /// The four items behind "None of these". What is said aloud comes first: "I'm not sure."
+  /// after a yes-or-no question, since a nod and a shake cannot say it, and otherwise a request
+  /// for such a question. "Different replies" is second, so two nods in a row do not send the
+  /// conversation to the cloud.
   private var menuItems: [MenuItem] {
     [yesOrNoAsked ? .unsure : .yesNo, .different, .phrases, .help]
   }
@@ -812,8 +804,7 @@ struct ConversationView: View {
     /// False for items that only change the screen. With nods and shakes they are chosen at
     /// once: nothing is said aloud, so there is nothing to take back.
     var speaks = true
-    /// Whether it is shown as about to be chosen first, with the moment to take it back.
-    /// Nil: only what is said aloud.
+    /// Whether choosing it waits a moment so it can be taken back; nil means only if it speaks.
     var confirms: Bool?
     let run: () -> Void
 
@@ -826,9 +817,8 @@ struct ConversationView: View {
     var targets: [ScanTarget] = []
     if handsFreeMenu {
       for item in menuItems where menuEnabled(item) {
-        // Asking Gemini sends the conversation off the device, so it gets the moment to
-        // take it back like anything said aloud. On the iPad two stray nods opened this
-        // list and chose it (2026-11-25).
+        // Asking Gemini sends the conversation off the device, so like anything said aloud
+        // it waits a moment to be taken back.
         let toCloud = item == .different && differentGoesToCloud
         targets.append(ScanTarget(id: item.id, speaks: item.speaks,
                                   confirms: item.speaks || toCloud) { runMenu(item) })
@@ -869,14 +859,13 @@ struct ConversationView: View {
       return targets
     }
     if usesLadder {
-      // Nods and shakes: the tiles one at a time, then the way out, then the tiles again.
-      // The buttons at the side are left out. Tried on a device, going past six of them to
-      // get back to the replies made every choice long, and a helper can touch them.
+      // Nods and shakes: the tiles one at a time, then the way out, then the tiles again. The
+      // side buttons are left out: passing them makes every choice long, and a helper can
+      // touch them.
       targets.append(ScanTarget(id: Self.ladderBarID, speaks: false, run: ladderBarAction))
       return targets
     }
-    // Scanning never leads somewhere it cannot lead back from. Type and Look open a keyboard
-    // and the camera, which cannot be operated by scanning, so they are left out.
+    // Scanning never leads somewhere it cannot lead back from (see `leavesScanning`).
     let rail = actionButtons.filter { $0.enabled && !Self.leavesScanning.contains($0.key) }
     for action in rail {
       targets.append(ScanTarget(id: "rail-\(action.key)", run: action.run))
@@ -897,10 +886,8 @@ struct ConversationView: View {
     }
     var yes: String?
     var no: String?
-    // A reply the user gave before ("LAST TIME") goes back in the slot it was picked from,
-    // so in a yes-or-no question it can take the YES or NO place. It still answers that way:
-    // seen on the iPad, a recalled yes took the YES tile's place and the question could no
-    // longer be answered with a nod or a shake.
+    // A reply recalled from last time returns to the slot it was picked from, which can be
+    // the YES or NO place; it answers by that place, so a nod or a shake still answers.
     let yesNoLayout = Array(model.pendingRoles.prefix(2)) == [.yes, .no]
     for (index, slot) in slots.enumerated() {
       guard case let .reply(reply) = slot else { continue }
@@ -932,8 +919,7 @@ struct ConversationView: View {
     let direct = directAnswers
     let targets = scanTargets
     let ids = targets.map(\.id)
-    // What is in the middle of the screen comes first in the list; the buttons and the way
-    // out come after it.
+    // The tiles come first in the list; the way out and the buttons follow them.
     let replyCount = ids.prefix { !Self.isOutsideTiles($0) }.count
     model.access.setTargets(ids, replyCount: replyCount, yes: direct.yes, no: direct.no,
                             immediate: Set(targets.filter(\.isImmediate).map(\.id)),

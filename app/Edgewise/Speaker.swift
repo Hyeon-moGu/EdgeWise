@@ -14,10 +14,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
   private let synthesizer = AVSpeechSynthesizer()
   private var voice: AVSpeechSynthesisVoice?
-  /// The utterance being spoken now. Starting a new one cancels the old one, and the old
-  /// one's "cancelled" callback arrives after the new one has started: without this it
-  /// marked the app as silent while it was still talking, the microphone opened, and the
-  /// app transcribed its own voice as the other person.
+  /// The utterance being spoken now. Starting a new one cancels the old one, whose "cancelled"
+  /// callback arrives after the new one has started; only the current one may mark the app as
+  /// silent, or the microphone would reopen and hear the app's own voice.
   private var current: ObjectIdentifier?
   private var watchdog: Task<Void, Never>?
 
@@ -43,8 +42,8 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     isSpeaking = true
     synthesizer.speak(utterance)
 
-    // If the "finished" callback never comes, the microphone would stay muted for good.
-    // Speech runs at roughly three words a second; allow far longer than that.
+    // If the "finished" callback never came, the microphone would stay muted for good, so
+    // give up after far longer than the sentence can take to say.
     watchdog?.cancel()
     let limit = 6 + Double(trimmed.split(separator: " ").count) * 1.5
     watchdog = Task { [weak self] in
@@ -67,7 +66,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  /// Personal Voice if the user granted access, otherwise the highest-quality English voice.
+  /// Picks Personal Voice if the user granted access, otherwise the best English voice.
   func refreshVoice() {
     let voices = AVSpeechSynthesisVoice.speechVoices()
     let personal = voices.first { $0.voiceTraits.contains(.isPersonalVoice) }

@@ -33,7 +33,6 @@ final class QuestionBackTests: XCTestCase {
   }
 
   func testAQuestionAboutTheUsersOwnPastIsNotOffered() {
-    // Seen on the iPad, 2026-11-25.
     XCTAssertNil(QuestionBack.parse("Did I take it after lunch?",
                                     remark: "Did you take your medicine this morning?",
                                     answer: "Yes, I took it after lunch."))
@@ -46,7 +45,7 @@ final class QuestionBackTests: XCTestCase {
   }
 
   func testTheHelpersQuestionIsNotOffered() {
-    // Seen on the iPad: the small model wrote the other person's side.
+    // Questions written from the other person's side.
     XCTAssertNil(QuestionBack.parse("How can I help you now?", remark: "Are you in pain right now?",
                                     answer: "Yes, I am in pain."))
     XCTAssertNil(QuestionBack.parse("Did you remember to call me?",

@@ -2,10 +2,10 @@ import Foundation
 
 /// Turns the text a model wrote into facts worth remembering, and rejects the ones it made up.
 ///
-/// A false fact costs far more than a lost one: it is later put in the user's mouth. So a fact
-/// is kept only when the user said it (their own words, or a plain yes to a question about
-/// them), it is about the user, it has the polarity that was said, every name and number in it
-/// was said, and it lasts beyond today. When unsure, nothing is stored.
+/// A false fact costs far more than a lost one, because it is later put in the user's mouth.
+/// A fact is kept only when the user said it (in their own words, or by a plain yes to a
+/// question about them), it is about the user, it has the polarity that was said, every name
+/// and number in it was said, and it lasts beyond today. When unsure, nothing is stored.
 public enum FactParser {
   public struct FoundFact: Equatable, Sendable {
     public let text: String
@@ -17,9 +17,8 @@ public enum FactParser {
     }
   }
 
-  /// One fact per line; "[private]" in front marks a sensitive one; "none" means nothing.
-  /// Each line is reworded the way facts are stored (`canonical`), and a line about the
-  /// moment ("Is tired today.") is dropped (`isLasting`).
+  /// Reads a model's answer: one fact per line, "[private]" in front of a sensitive one, or
+  /// "none". Each fact is worded as stored (`canonical`); one about the moment is dropped.
   public static func parse(_ text: String) -> [FoundFact] {
     var facts: [FoundFact] = []
     for line in text.components(separatedBy: .newlines) {
@@ -29,7 +28,7 @@ public enum FactParser {
       guard !body.isEmpty, body.lowercased() != "none", body.lowercased() != "none." else {
         continue
       }
-      // "[private] Takes riluzole." The model sometimes invents other tags; drop those.
+      // Any tag is removed; only "private" marks the fact as sensitive.
       var sensitive = false
       if body.hasPrefix("["), let close = body.firstIndex(of: "]") {
         sensitive = body[..<close].lowercased().contains("private")
@@ -39,16 +38,14 @@ public enum FactParser {
       guard body.count >= 6, !ReplyParser.looksLikeRefusal(body), isLasting(body) else {
         continue
       }
-      // "Is happy for you." A stored fact is read later with nobody to be "you".
+      // A stored fact is read later, with nobody there to be "you".
       guard !words(body).contains(where: secondPerson.contains) else { continue }
       facts.append(FoundFact(text: body, sensitive: sensitive))
     }
     return Array(facts.prefix(2))
   }
 
-  /// "1. Has a brother named Tom." without the "1.": the number is the model's list, not part
-  /// of the fact, and since every number in a fact must have been said (`isGrounded`) the
-  /// line would otherwise be lost. "2.5 mg" and "72 years old" are left alone.
+  /// Drops a list number ("1."), which `isGrounded` would reject as a number never said.
   private static func withoutListNumber(_ line: String) -> String {
     guard let mark = line.firstIndex(where: { !$0.isNumber }), mark != line.startIndex,
           line[mark] == "." || line[mark] == ")" else { return line }
@@ -59,12 +56,7 @@ public enum FactParser {
 
   // MARK: - How a fact is worded
 
-  /// The fact as it is stored: without a leading subject, starting with a capital letter.
-  ///
-  /// Measured (selftest-1123-234629): the on-device model wrote "[private] The user has a
-  /// brother named Tom." for the lake-house exchange and the fact was lost, because "user"
-  /// was never said. As "Has a brother named Tom." it reads like every other stored fact and
-  /// is checked like one.
+  /// The fact as stored: without a leading subject such as "The user", and capitalised.
   public static func canonical(_ fact: String) -> String {
     var text = fact.trimmingCharacters(in: .whitespaces)
     let lowered = text.lowercased()
@@ -80,42 +72,35 @@ public enum FactParser {
 
   // MARK: - Facts that last
 
-  /// False for a fact about the moment rather than the person. "I'm tired today." is true
-  /// when it is said, but stored as "Is tired today." it would be offered to the model as a
-  /// note about the user for months. Days, wishes, one-off events and passing states are
-  /// left out; routines ("every Sunday", "twice a day") and a life's history ("Was diagnosed
-  /// with ALS two years ago.", "Used to teach history.") are kept.
+  /// Whether a fact is about the person rather than the moment.
+  ///
+  /// A passing state, once stored, would be offered to the model as a note about the user for
+  /// months. Routines and a life's history are kept.
   public static func isLasting(_ fact: String) -> Bool {
     let said = words(fact)
     guard !said.isEmpty else { return false }
-    // "Is tired today.", "Is feeling okay right now.", "Wants pizza for dinner."
     if said.contains(where: momentWords.contains) { return false }
     let padded = " " + said.joined(separator: " ") + " "
     if momentPhrases.contains(where: { padded.contains(" \($0) ") }) { return false }
-    // "Is busy on Friday." is one Friday; "Visits every Sunday." and "on Sundays" are a routine.
+    // "On Friday" is one Friday; "every Sunday" and "on Sundays" are a routine.
     for (index, word) in said.enumerated() where weekdays.contains(word) {
       if index == 0 || !habitual.contains(said[index - 1]) { return false }
     }
-    // "Fred is a brother." and "Will has two sons." open with a name, not with a verb: what
-    // is said about them starts after it ("Tom is tired." is as passing as "Is tired.").
+    // A fact that opens with a name ("Tom is tired.") is judged by what follows the name.
     var all = isAboutSomeoneNamed(said) ? Array(said.dropFirst()) : said
-    // "Does not want front seats." is as passing as "Wants front seats."
     if all.first == "doesn't" {
       all.removeFirst()
     } else if all.starts(with: ["does", "not"]) {
       all.removeFirst(2)
     }
     guard let first = all.first else { return false }
-    // "Wants front seats." is a wish for this conversation, not a preference.
     if passingOpeners.contains(first) { return false }
-    // "Needs the bathroom." and "Needs more morphine." are about now; "Needs a wheelchair."
-    // is how they live.
+    // "Needs the bathroom." is about now; "Needs a wheelchair." is how they live.
     if first == "needs" || first == "need" {
       return all.dropFirst().contains(where: lastingNeeds.contains)
     }
-    // "Has slept well.", "Has eaten.", "Has taken pills.": what happened, not who they are.
-    // The evaluation of 2026-11-25 stored "Has slept well." in three runs of five. With how
-    // long or how always it lasts: "Has lived in Seattle for twenty years."
+    // "Has slept well." is what happened, not who they are, unless it says how long it has
+    // lasted ("Has lived in Seattle for twenty years.").
     if first == "has" || first == "have",
        let next = all.dropFirst().first(where: { !perfectAdverbs.contains($0) }),
        participles.contains(next) || (next.hasSuffix("ed") && next.count > 4),
@@ -126,27 +111,25 @@ public enum FactParser {
       let skipped = all.dropFirst().prefix(while: { degreeWords.contains($0) })
       let rest = Array(all.dropFirst(1 + skipped.count))
       if let next = rest.first {
-        // "Is tired." and "Is comfortable with the mask on." are how they are now; "Is tired
-        // of hospital food." and "Is good at chess." may last.
+        // "Is tired." is how they are now; "Is tired of hospital food." may last.
         if states.contains(next), rest.count == 1 || !["of", "at"].contains(rest[1]) {
           return false
         }
         if rest == ["in", "pain"] || rest == ["in", "bed"] { return false }
-        // "Is watching TV." is happening now; "Is taking riluzole twice a day." is a routine,
-        // and in "Is a morning person." the word after "a" describes them, it is not a verb.
+        // "Is watching TV." is happening now unless the fact says it is a routine. After "a"
+        // ("Is a morning person.") the word describes them and is not a verb.
         if next.hasSuffix("ing"), next.count > 4, skipped.last != "a",
            !all.contains(where: { habitual.contains($0) || $0 == "daily" || $0 == "twice" }) {
           return false
         }
       }
     }
-    // "Has a cold." and "Has an appointment." are about now; "Has a dog named Max." is not.
+    // "Has a cold." is about now; "Has a dog named Max." is not.
     if first == "has" || first == "have", all.dropFirst().contains(where: ailments.contains),
        !all.contains("allergy") {
       return false
     }
-    // "Slept well.", "Took medicine after lunch.", "Enjoyed the game.": one event. "Does not
-    // need help." ends in "ed" too, but nothing in it is past.
+    // A past verb is one event unless it describes a life; "need" ends in "ed" but is not past.
     if oneOffPast.contains(first) { return false }
     if first.hasSuffix("ed"), !first.hasSuffix("eed"), !lifePast.contains(first) { return false }
     return true
@@ -227,8 +210,7 @@ public enum FactParser {
     "left", "sat",
   ]
 
-  /// Past verbs that describe a life rather than one event: "Taught high school history for
-  /// thirty years.", "Grew up in Seattle.", "Used to teach history."
+  /// Past verbs that describe a life rather than one event: "Grew up in Seattle."
   private static let lifePast: Set<String> = [
     "was", "were", "grew", "lived", "worked", "taught", "retired", "served", "studied",
     "married", "moved", "born", "graduated", "used", "raised", "owned", "coached", "trained",
@@ -237,16 +219,8 @@ public enum FactParser {
 
   // MARK: - Checking a fact against what was said
 
-  /// True when the fact was said: most of its content words occur in the source, every name,
-  /// number and short content word in it was said exactly, a weekday in it was said as a
-  /// routine, and the clause of the source it is drawn from has the same polarity and is
-  /// about the same person.
-  ///
-  /// A small model sometimes invents a fact ("has diabetes") that nobody said, swaps a name
-  /// ("Has a brother named Bob." after "my brother Tom"), drops a "not" ("Likes fish." after
-  /// "I don't like fish anymore."), or says of the user what was said of someone else ("Has
-  /// diabetes." after "My son has diabetes."). Each of those would be spoken for the user
-  /// later.
+  /// Whether the fact was said in `source`: most of its content words, and every name, number
+  /// and short content word, occur there, and the clause it comes from agrees with it.
   public static func isGrounded(_ fact: String, in source: String) -> Bool {
     let long = stems(fact).subtracting(ignored)
     let exact = exactWords(fact)
@@ -255,8 +229,7 @@ public enum FactParser {
     if !long.isEmpty {
       let sourceStems = stems(source)
       var overlap = long.intersection(sourceStems).count
-      // "Uses a wheelchair." after "I use a wheelchair.": the "s" is the fact's own, and
-      // "use" is too short to be a stem of the source.
+      // "Uses" after "I use": the "s" is the fact's own, and "use" is too short to be a stem.
       if let verb = words(fact).first, verb.count == 4, verb.hasSuffix("s"), long.contains(verb),
          !sourceStems.contains(verb), said.contains(String(verb.dropLast())) {
         overlap += 1
@@ -268,8 +241,7 @@ public enum FactParser {
     return isSaidByAClause(fact, long: long, exact: exact, in: source)
   }
 
-  /// Names, numbers and three-letter content words, which must each have been said: "Tom",
-  /// "2", "cat" and "ALS" carry the meaning of a fact but are too short for the stems.
+  /// Names, numbers and three-letter content words ("ALS"): too short for the stems.
   private static func exactWords(_ fact: String) -> Set<String> {
     var exact = Set(words(fact).filter(isShortContentWord))
     let all = tokens(fact)
@@ -280,16 +252,13 @@ public enum FactParser {
     return exact
   }
 
-  /// "Tom is a brother." and "Emily visits every Sunday." start with a name; "Name is Sam."
-  /// and "Has had two operations." do not.
+  /// Whether the tokens open with a name and its verb ("Tom is a brother.").
   private static func startsWithName(_ tokens: [String]) -> Bool {
     guard tokens.count > 1, subjectVerbs.contains(tokens[1].lowercased()) else { return false }
     return !["name", "favorite", "favourite", "has", "had"].contains(tokens[0].lowercased())
   }
 
-  /// True for "Tom lives in Boston." and "Daughter is a nurse.", which say something about
-  /// someone else; false for "Always takes the bus.", which is still about the user. (The
-  /// "Always" must have been said all the same, see `exactWords`.)
+  /// Whether a fact is about someone named at its start rather than about the user.
   private static func isAboutSomeoneNamed(_ tokens: [String]) -> Bool {
     startsWithName(tokens) && !leadingAdverbs.contains(tokens[0].lowercased())
   }
@@ -299,9 +268,7 @@ public enum FactParser {
     "also", "only", "really",
   ]
 
-  /// A weekday in a fact is a routine (`isLasting`), so it must have been said as one: in
-  /// the plural or after "every". Otherwise "No, I'm busy Friday." would support "Is busy on
-  /// Fridays." and one evening's excuse would become a note about the user.
+  /// Whether every weekday in the fact was said as a routine: in the plural or after "every".
   private static func weekdaysWereSaidAsARoutine(_ fact: String, in source: String) -> Bool {
     let said = words(source)
     return words(fact).allSatisfy { word in
@@ -313,24 +280,13 @@ public enum FactParser {
     }
   }
 
-  /// The clause of the source that the fact is drawn from, the one that shares the most with
-  /// it, must say it: with the same polarity, and about the same person.
-  ///
-  /// - "I don't like fish anymore." supports "Does not like fish anymore." and not "Likes
-  ///   fish."; "No, I always drink green tea." supports "Drinks green tea.", because the
-  ///   leading "No" is a clause of its own.
-  /// - "I'm not from Seattle, I'm from Portland." supports "Is from Portland." and not "Is
-  ///   from Seattle.", although its second clause shares a word with that and is positive.
-  ///   Words that say how rather than what ("never", "hates", "loves") do not pick the
-  ///   clause: after "I love tea, I hate coffee." both "Loves coffee." and "Hates tea." are
-  ///   judged by the clause that names the drink.
-  /// - "My son has diabetes." and "Does your sister have two kids?" are about the son and
-  ///   the sister. They support "Son has diabetes." and "Has a sister with two kids.", which
-  ///   name them, and not "Has diabetes." or "Has two kids.", which would be about the user.
+  /// Whether the clause of the source that shares the most with the fact says it, with the
+  /// same polarity and about the same person. Words of manner ("never", "loves") do not pick
+  /// the clause, and a clause about someone else supports only a fact that names them.
   private static func isSaidByAClause(_ fact: String, long: Set<String>, exact: Set<String>,
                                       in source: String) -> Bool {
     let exactForms = Set(exact.map(singular))
-    // "but" and "and I" start a new clause: "I can't walk far and I use a wheelchair."
+    // "but" and "and I" start a new clause too.
     let clauses = source.replacingOccurrences(of: " but ", with: ", ", options: .caseInsensitive)
       .replacingOccurrences(of: " and (?=i\\b)", with: ", ",
                             options: [.regularExpression, .caseInsensitive])
@@ -355,17 +311,15 @@ public enum FactParser {
     }
   }
 
-  /// The words for the person or pet a clause is about, when it opens with one of the
-  /// user's: "brother" and "tom" for "My brother Tom lives in Boston." and for "Does your
-  /// older brother Tom live in Boston?". Nil when the clause is about the user, as in "I go
-  /// every July with my brother Tom."
+  /// The words for the user's person or pet a clause opens with ("brother" and "tom" for "My
+  /// brother Tom lives in Boston."), or nil when the clause is about the user.
   private static func someoneElse(in clause: String) -> Set<String>? {
     let all = tokens(clause)
     let forms = all.map { singular($0.lowercased()) }
     guard let owner = forms.prefix(2).firstIndex(where: { ["my", "your", "our"].contains($0) }),
           let relative = forms.indices.dropFirst(owner + 1).prefix(2)
             .first(where: { relatives.contains(forms[$0]) }) else { return nil }
-    // "My brother Tom": the name right after, when it is written as one.
+    // A word written as a name right after the relative is that person's name.
     let next = relative + 1
     guard next < all.count, all[next].first?.isUppercase == true,
           all[next].dropFirst().allSatisfy(\.isLowercase) else { return [forms[relative]] }
@@ -382,8 +336,7 @@ public enum FactParser {
     "cat", "pet",
   ]
 
-  /// "Yes, I don't" is negative and "No, I always do" is not: one leading answer word is
-  /// skipped. "Used to" and "anymore" count as negative, since they say it is no longer so.
+  /// Whether a clause is negative, after one leading answer word; "used to" and "anymore" count.
   private static func isNegated(_ clause: [String]) -> Bool {
     let rest = clause.first.map(answerWords.contains) == true ? clause.dropFirst() : clause[...]
     return rest.contains { $0.hasSuffix("n't") || negations.contains($0) }
@@ -397,13 +350,11 @@ public enum FactParser {
     "dislike",
   ]
 
-  /// Stems that say how something holds rather than what it is about: the negations, and
-  /// "loves" and "prefers" ("likes" and "enjoys" are in `ignored` already).
+  /// Stems that say how something holds rather than what it is about.
   private static let mannerStems = stems(negations.joined(separator: " "))
     .union(["love", "prefe"])
 
-  /// The second word of a fact that starts with a name: "Tom is a brother.", "Emily visits
-  /// every Sunday."
+  /// Verbs that may follow a name at the start of a fact: "Tom is a brother."
   private static let subjectVerbs: Set<String> = [
     "is", "was", "has", "had", "likes", "loves", "lives", "works", "will", "can", "takes",
     "goes", "visits", "wants",
@@ -414,15 +365,8 @@ public enum FactParser {
   /// The text a fact may be drawn from: the user's own statements, and the other person's
   /// words only where a plain yes confirms them and they are about the user.
   ///
-  /// - The user's questions ("Is the game at noon?") and sentences about the other person
-  ///   ("You always make great soup.") state nothing about the user and are left out.
-  /// - A yes confirms only the question it answers (`RemarkKind.focus`): to "Do you like
-  ///   fish? Do you want some tonight?" it says nothing about liking fish.
-  /// - A "did" question asks about one event ("Did you take your medicine?"), and a clause
-  ///   with I, my or we in it is the other person's own news ("My sister Ann is a nurse, did
-  ///   you know?"): neither can be confirmed into a fact about the user.
-  ///
-  /// The punctuation is kept, because `isGrounded` splits the source into clauses.
+  /// A yes confirms only the question it answers, and never a "did" question (one event) or
+  /// the other person's own news. The punctuation is kept for `isGrounded`.
   public static func groundingSource(partner: String, spoken: String) -> String {
     let own = sentences(of: spoken).filter { sentence in
       guard !sentence.hasSuffix("?"), let first = words(sentence).first else { return false }
@@ -435,11 +379,8 @@ public enum FactParser {
 
   /// The facts to keep of those the model wrote for one exchange.
   ///
-  /// Every fact must have been said (`isGrounded`). One that rests on a yes alone, on the
-  /// other person's words and not the user's, must also be of a kind that lasts
-  /// (`hasLastingFrame`): most yes-or-no questions are about the moment ("Do you need the
-  /// bathroom?", "Are you scared?"), and a nod to one must not become a note about the user
-  /// that is sent with requests for months.
+  /// Every fact must have been said. One that rests on a yes alone must also last
+  /// (`hasLastingFrame`), so a nod to a question about the moment never becomes a stored note.
   public static func kept(_ facts: [FoundFact], partner: String, spoken: String) -> [FoundFact] {
     let source = groundingSource(partner: partner, spoken: spoken)
     let own = groundingSource(partner: "", spoken: spoken)
@@ -449,9 +390,9 @@ public enum FactParser {
     }
   }
 
-  /// True when the fact is worded as one of the things that stay true of a person: who is
-  /// in their life, what they like, where they are from, what they did, what they take or
-  /// use. A short list on purpose: missing a fact costs little, and the user can type it.
+  /// Whether the fact is worded as something that stays true of a person: who is in their
+  /// life, what they like, where they are from, what they did, what they take or use. The list
+  /// is short on purpose: missing a fact costs little.
   public static func hasLastingFrame(_ fact: String) -> Bool {
     let said = words(canonical(fact))
     var all = isAboutSomeoneNamed(said) ? Array(said.dropFirst()) : said
@@ -490,13 +431,8 @@ public enum FactParser {
 
   private static let conditionEndings = ["itis", "osis", "emia", "pathy"]
 
-  /// The clauses of the other person's question the reply agrees with, or "" for none.
-  /// "Is Emily your daughter?" answered "Yes." gives the whole question.
-  ///
-  /// A clause with "not" in it is confirmed only by a reply that agrees with it as it
-  /// stands: "You don't like fish, right?" answered "Right." To "Don't you like fish?" a
-  /// "Yes, I do." means the opposite of the clause, and to "You don't like fish, right?" a
-  /// bare "Yes." can mean either, so neither confirms anything.
+  /// The clauses of the other person's remark that the reply agrees with, or "" for none. A
+  /// negative clause is confirmed only by agreement as stated ("Right."): a "Yes." is ambiguous.
   private static func confirmed(partner: String, spoken: String) -> String {
     guard affirms(spoken) else { return "" }
     let kind = RemarkKind.classify(partner)
@@ -515,8 +451,7 @@ public enum FactParser {
         return agreesAsStated && clauseWords.first?.hasSuffix("n't") != true
       }
     guard let last = clauses.last?.last else { return "" }
-    // "You like fish, right?" keeps "You like fish": it still ends there, so the reply that
-    // follows is not read as part of the same clause.
+    // End with a mark, so the reply that follows is not read as part of the last clause.
     return clauses.joined(separator: ",") + (".!?".contains(last) ? "" : ".")
   }
 
@@ -560,20 +495,17 @@ public enum FactParser {
     "us", "our", "let's",
   ]
 
-  /// False when nothing in the exchange could support a fact ("No.", "Hm.", or a question
-  /// such as "Is the game at noon?"), so no model needs to be asked.
+  /// Whether anything in the exchange could support a fact; if not, no model is asked.
   public static func isWorthMining(partner: String, spoken: String) -> Bool {
     let source = groundingSource(partner: partner, spoken: spoken)
     return !stems(source).subtracting(ignored).isEmpty
       || words(source).contains(where: isShortContentWord)
   }
 
-  /// True when the reply opens by agreeing and does not take it back ("Yes, but not any
-  /// more"). When in doubt it is false: missing a fact costs little, storing a false one
-  /// puts words in the user's mouth later.
+  /// Whether the reply opens by agreeing and does not take it back; when in doubt, false.
   ///
-  /// "Yes" and its kin agree wherever they open the reply. Other words agree only when they
-  /// are the whole first clause: "Right." agrees, "Right now I'm tired" does not.
+  /// "Yes" agrees wherever it opens the reply; other words only as the whole first clause, so
+  /// "Right." agrees and "Right now I'm tired" does not.
   public static func affirms(_ reply: String) -> Bool {
     let lowered = reply.lowercased().replacingOccurrences(of: "’", with: "'")
     func words(_ text: String) -> [String] {
@@ -589,10 +521,8 @@ public enum FactParser {
     return !all.contains { takingBack.contains($0) || $0.hasSuffix("n't") }
   }
 
-  /// Agree wherever they open the reply.
   private static let plainYes: Set<String> = ["yes", "yeah", "yep", "yup"]
 
-  /// Agree only when they are the whole first clause.
   private static let agreeingClauses: Set<String> = [
     "sure", "absolutely", "definitely", "exactly", "correct", "right", "always", "indeed",
     "of course", "i do", "i am", "i did", "i have", "we do", "we did", "that's right",
@@ -605,19 +535,14 @@ public enum FactParser {
 
   // MARK: - Words
 
-  /// Stems that say nothing about the user, so they cannot ground a fact on their own:
-  /// "Has a brother named Tom." must not pass on "named" alone.
-  ///
-  /// "know" and "sure" are here for the replies said most often of all, "I don't know." and
-  /// "I'm not sure." (the unsure tile in every self-test log): no model is asked about them,
-  /// and "Does not know." is not a fact about the user.
+  /// Stems that cannot ground a fact on their own ("named"). "know" and "sure" are here
+  /// because "I don't know." and "I'm not sure." are common replies, not facts.
   private static let ignored: Set<String> = [
     "name", "named", "like", "enjoy", "every", "their", "there", "user", "canno", "does",
     "doesn", "know", "sure",
   ]
 
-  /// Three-letter words that carry no meaning of their own; any other ("cat", "tea", "ALS")
-  /// must have been said exactly.
+  /// Three-letter words with no meaning of their own; any other must have been said exactly.
   private static let shortFunctionWords: Set<String> = [
     "has", "had", "the", "and", "who", "for", "not", "but", "are", "was", "his", "her", "its",
     "our", "you", "she", "him", "all", "any", "one", "can", "did", "got", "get", "day", "old",
@@ -629,8 +554,7 @@ public enum FactParser {
     word.count == 3 && word.allSatisfy(\.isLetter) && !shortFunctionWords.contains(word)
   }
 
-  /// Words of four letters or more, cut to five, with a plural or verb "s" removed first so
-  /// "loves" meets "love" and "works" meets "work" ("glass" keeps its "ss").
+  /// Words of four letters or more, without a plural or verb "s", cut to five letters.
   private static func stems(_ text: String) -> Set<String> {
     Set(text.lowercased()
       .components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -639,8 +563,7 @@ public enum FactParser {
       .map { String($0.prefix(5)) })
   }
 
-  /// "Tom's" and "Toms" both meet "Tom"; "cats" meets "cat". Three-letter words keep their
-  /// "s" ("gas", "bus").
+  /// The word without a possessive or plural "s"; three-letter words keep theirs ("bus").
   static func singular(_ word: String) -> String {
     var form = word
     if form.hasSuffix("'s") { form.removeLast(2) }
