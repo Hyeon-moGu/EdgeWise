@@ -71,6 +71,11 @@ struct ConversationView: View {
     }
     .padding(compact ? 14 : 24)
     .background(Theme.background.ignoresSafeArea())
+    // The screen has no text field of its own: a keyboard raised by a sheet must not push the
+    // tiles and buttons up behind it. The frame takes any height offered, so it meets the
+    // keyboard's edge and can ignore it; the content alone is taller than the space left.
+    .frame(minHeight: 0, maxHeight: .infinity)
+    .ignoresSafeArea(.keyboard)
     .fontDesign(.rounded)
     // Text follows the user's size setting up to the point where four tiles still fit.
     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -193,6 +198,8 @@ struct ConversationView: View {
         if name == "menu" { handsFreeMenu = true }
         if name == "memory" || name == "activity" { sheet = .memory }
         if name == "access" { sheet = .access }
+        if name == "type" { sheet = .typeToSpeak }
+        if name == "theirwords" { sheet = .partnerWords }
         if name.hasPrefix("onboarding-") { showOnboarding = true }
       } else if !hasOnboarded {
         showOnboarding = true
@@ -208,72 +215,51 @@ struct ConversationView: View {
 
   // MARK: - Top bar
 
-  private var topBar: some View {
+  /// On iPad the route mark is always whole: the buttons drop their titles first, then the
+  /// hands-free chip shrinks.
+  @ViewBuilder private var topBar: some View {
+    if compact {
+      topBarRow(.compact)
+    } else {
+      ViewThatFits(in: .horizontal) {
+        topBarRow(.titled)
+        topBarRow(.iconOnly)
+      }
+    }
+  }
+
+  private func topBarRow(_ form: BarButton.Form) -> some View {
     HStack(spacing: 12) {
       Text("Edgewise")
         .font(.title3.weight(.heavy))
+        .layoutPriority(compact ? 0 : 1)
       RoutePill(source: model.source, seconds: model.seconds,
                 withheldFacts: model.withheldFacts, reason: model.routeReason,
                 onDeviceAvailable: model.engine.onDeviceAvailable,
                 cloudAllowed: cloudAllowed,
                 refreshing: model.isThinking && model.keepsTilesWhileThinking,
                 showsTiming: showRouteDetails, compact: compact)
+        .layoutPriority(compact ? 0 : 1)
       if model.access.isEnabled, !compact {
         StatusChip(text: faceNotice ?? signalFeedback ?? accessHint,
                    symbol: faceNotice != nil ? "exclamationmark.triangle.fill"
                      : signalFeedback != nil ? feedbackSymbol : "dot.viewfinder",
                    tint: faceNotice != nil ? .orange
                      : signalFeedback != nil ? feedbackTint : Theme.scan)
+          .minimumScaleFactor(0.85)
           .animation(.easeOut(duration: 0.12), value: model.access.feedback)
       }
       Spacer(minLength: 8)
-      Button {
-        sheet = .access
-      } label: {
-        if compact {
-          Image(systemName: "accessibility")
-            .frame(minWidth: 28, minHeight: 28)
-        } else {
-          Label("Access", systemImage: "accessibility")
-            .frame(minHeight: 28)
-        }
-      }
-      .font(.subheadline.weight(.semibold))
-      .buttonStyle(.bordered)
-      .tint(.primary)
-      .accessibilityLabel("Access settings")
-      .modifier(ScanFocus(focused: model.access.focusID == "bar-access", radius: 18))
-      Button {
-        sheet = .memory
-      } label: {
-        if compact {
-          Image(systemName: "person.text.rectangle")
-            .frame(minWidth: 28, minHeight: 28)
-        } else {
-          Label("Memory", systemImage: "person.text.rectangle")
-            .frame(minHeight: 28)
-        }
-      }
-      .font(.subheadline.weight(.semibold))
-      .buttonStyle(.bordered)
-      .tint(.primary)
-      .accessibilityLabel("Memory")
-      Button {
+      BarButton(title: "Access", symbol: "accessibility", form: form) { sheet = .access }
+        .accessibilityLabel("Access settings")
+        .modifier(ScanFocus(focused: model.access.focusID == "bar-access", radius: 18))
+      BarButton(title: "Memory", symbol: "person.text.rectangle", form: form) { sheet = .memory }
+        .accessibilityLabel("Memory")
+      BarButton(title: "New conversation", symbol: "arrow.counterclockwise", form: form) {
         // With gaze this small button is easy to trigger by accident, and it throws the
         // conversation away: ask first when there is something to lose.
         if model.turns.isEmpty { model.startOver() } else { confirmingStartOver = true }
-      } label: {
-        if compact {
-          Image(systemName: "arrow.counterclockwise")
-            .frame(minWidth: 28, minHeight: 28)
-        } else {
-          Label("New conversation", systemImage: "arrow.counterclockwise")
-            .frame(minHeight: 28)
-        }
       }
-      .font(.subheadline.weight(.semibold))
-      .buttonStyle(.bordered)
-      .tint(.primary)
       .accessibilityLabel("New conversation")
     }
   }
@@ -329,7 +315,8 @@ struct ConversationView: View {
       HStack(spacing: 8) {
         Label(contextTitle, systemImage: contextSymbol)
           .font(.subheadline.weight(.bold))
-          .foregroundStyle(isLive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+          // The Listen button's colour, not red: red is kept for Help alone.
+          .foregroundStyle(isLive ? AnyShapeStyle(Theme.tint(for: nil)) : AnyShapeStyle(.secondary))
           .symbolEffect(.variableColor.iterative, isActive: isLive && !reduceMotion)
         Spacer(minLength: 8)
         // For the partner or a caregiver; not part of the gaze flow.
@@ -1020,11 +1007,16 @@ struct ConversationView: View {
   /// a yes-or-no question is answered directly, "Say this? Nod" on the reply on offer.
   private func signalName(for reply: Reply, id: String) -> String? {
     guard usesLadder else { return nil }
-    if model.access.pendingID == id { return SignalBadge.stopCue(model.access.method.noName) }
+    let direct = directAnswers
+    if model.access.pendingID == id {
+      // The opposite signal takes it back: a no reply said by a shake is stopped by a nod.
+      let saidByShake = model.access.answersDirectly && id == direct.no
+      let stop = saidByShake ? model.access.method.yesName : model.access.method.noName
+      return SignalBadge.stopCue(stop)
+    }
     guard model.access.answersDirectly else { return offerSignal(for: id) }
     // By place rather than by label: a "Last time" reply in the YES place is said by a nod
     // too (see `directAnswers`), and the tile must say so.
-    let direct = directAnswers
     if id == direct.yes { return model.access.method.yesName }
     if id == direct.no { return model.access.method.noName }
     return nil

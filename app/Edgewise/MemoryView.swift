@@ -202,7 +202,13 @@ struct MemoryView: View {
       }
       ForEach(facts) { fact in
         HStack(spacing: 12) {
-          Text(fact.text)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(fact.text)
+            Text(origin(of: fact))
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+          .accessibilityElement(children: .combine)
           Spacer(minLength: 8)
           Button {
             store.toggleTier(of: fact)
@@ -223,6 +229,27 @@ struct MemoryView: View {
         }
       }
     }
+  }
+
+  /// "Learned today", "Added 3 days ago", "Added in October": wording that stays true as
+  /// time passes.
+  private func origin(of fact: MemoryFact) -> String {
+    let verb = store.isLearned(fact) ? "Learned" : "Added"
+    // The sentence is in the app's language, so the date is too, whatever the device's.
+    let locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+    let calendar = Calendar.current
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: fact.createdAt),
+                                       to: calendar.startOfDay(for: .now)).day ?? 0
+    if days < 7 {
+      let formatter = RelativeDateTimeFormatter()
+      formatter.locale = locale
+      formatter.dateTimeStyle = .named
+      formatter.formattingContext = .middleOfSentence
+      return "\(verb) \(formatter.localizedString(from: DateComponents(day: -max(days, 0))))"
+    }
+    let style = calendar.isDate(fact.createdAt, equalTo: .now, toGranularity: .year)
+      ? Date.FormatStyle().month(.wide) : Date.FormatStyle().month(.wide).year()
+    return "\(verb) in \(fact.createdAt.formatted(style.locale(locale)))"
   }
 
   /// Says exactly what the switch changes, in the state it is in now.
@@ -374,7 +401,7 @@ private struct ActivityRow: View {
         parts.append("used \(event.factsUsed) remembered \(event.factsUsed == 1 ? "fact" : "facts")")
       }
       if event.factsWithheld > 0 {
-        parts.append("\(event.factsWithheld) private \(event.factsWithheld == 1 ? "fact" : "facts") kept on the device")
+        parts.append("\(event.factsWithheld) private \(event.factsWithheld == 1 ? "fact" : "facts") stayed here")
       }
     case .photo:
       parts.append("photo sent, no remembered facts sent")

@@ -604,6 +604,13 @@ final class ConversationViewModel: ObservableObject {
     suggestionTask?.cancel()
     interruptMemoryWork()
     clearFollowUp()
+    // Drafted tiles for this remark that stay if a request for another set brings nothing.
+    // The request leaves their source, timing, route reason and early mark alone.
+    let earlier = (askedForMore || hint != nil) && !isThinking && source != nil
+      && !replies.isEmpty
+      ? (replies: replies, recalled: recalled, roles: pendingRoles, hint: self.hint,
+         drawsOnPrivateFacts: repliesDrawOnPrivateFacts, context: lastContext?.id)
+      : nil
     // Any draft without a hint ends the hint: the tiles are the model's guesses again.
     self.hint = hint
     // Early tiles stay usable while the final wording is checked, instead of spinners.
@@ -672,18 +679,28 @@ final class ConversationViewModel: ObservableObject {
       } catch {
         guard ticket == generation else { return }
         print("[Conversation] suggestion failed: \(error)")
-        replies = ChoiceRecall.merge(recalled: recalled, with: Self.fallbackReplies)
-        source = nil
-        seconds = nil
-        withheldFacts = 0
-        repliesDrawOnPrivateFacts = false
-        routeReason = nil
-        pregeneratedFor = nil
-        preparedEarly = false
-        self.hint = nil
-        notice = (error as? ReplyEngine.EngineError) == .cloudOff
-          ? "The on-device model could not draft replies and the cloud is turned off. Showing quick phrases."
-          : "No model could draft replies. Showing quick phrases."
+        let cloudOff = (error as? ReplyEngine.EngineError) == .cloudOff
+        if let earlier, !cloudOff, earlier.context == lastContext?.id {
+          replies = earlier.replies
+          recalled = earlier.recalled
+          pendingRoles = earlier.roles
+          self.hint = earlier.hint
+          repliesDrawOnPrivateFacts = earlier.drawsOnPrivateFacts
+          notice = "No new replies this time. These are the ones from before."
+        } else {
+          replies = ChoiceRecall.merge(recalled: recalled, with: Self.fallbackReplies)
+          source = nil
+          seconds = nil
+          withheldFacts = 0
+          repliesDrawOnPrivateFacts = false
+          routeReason = nil
+          pregeneratedFor = nil
+          preparedEarly = false
+          self.hint = nil
+          notice = cloudOff
+            ? "The on-device model could not draft replies and the cloud is turned off. Showing quick phrases."
+            : "No model could draft replies. Showing quick phrases."
+        }
       }
       isThinking = false
       keepsTilesWhileThinking = false
@@ -740,7 +757,7 @@ final class ConversationViewModel: ObservableObject {
         Reply(text: "Can we do both?", role: .neither, slot: 3),
       ]
       switch name {
-      case "replies":
+      case "replies", "type", "theirwords":
         turns = [Turn(speaker: .partner, text: question)]
         replies = drafted
         source = .onDevice

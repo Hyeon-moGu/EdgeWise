@@ -23,64 +23,68 @@ struct TypeToSpeakView: View {
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 20) {
-        TextField("A whole sentence, or just a word or two", text: $text, axis: .vertical)
-          .font(.title)
-          .lineLimit(2 ... 5)
-          .textFieldStyle(.roundedBorder)
-          .focused($focused)
-        Button {
-          onSpeak(text)
-          dismiss()
-        } label: {
-          Label("Speak", systemImage: "speaker.wave.2.fill")
-            .font(.title2.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 64)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(Theme.tint(for: nil))
-        .disabled(isEmpty)
-        if let onExpand {
+      // Scrolls when the keyboard leaves too little room, so no line of text is cut short.
+      ScrollView {
+        VStack(spacing: 20) {
+          TextField("A whole sentence, or just a word or two", text: $text, axis: .vertical)
+            .font(.title)
+            .lineLimit(2 ... 5)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
           Button {
-            onExpand(text)
+            onSpeak(text)
             dismiss()
           } label: {
-            Label(writesInCloud ? "Write it for me · cloud" : "Write it for me",
-                  systemImage: writesInCloud ? "cloud" : "lightbulb.fill")
+            Label("Speak", systemImage: "speaker.wave.2.fill")
               .font(.title2.weight(.semibold))
               .frame(maxWidth: .infinity, minHeight: 64)
           }
-          .buttonStyle(.bordered)
-          .tint(Theme.tint(for: .hinted))
+          .buttonStyle(.borderedProminent)
+          .tint(Theme.tint(for: nil))
           .disabled(isEmpty)
-          Text(writesInCloud
-            ? "Speak says exactly what you typed. Write it for me sends a word or two, like “morning”, with the last few lines of the conversation to Google's Gemini model, which writes four full sentences to pick from. Words that touch something you keep on this device are written on the iPad instead."
-            : "Speak says exactly what you typed. Write it for me turns a word or two, like “morning”, into four full sentences to pick from.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        if !suggestions.isEmpty {
-          VStack(alignment: .leading, spacing: 10) {
-            Text("Or start from a suggestion and change it")
-              .font(.subheadline.weight(.semibold))
+          if let onExpand {
+            Button {
+              onExpand(text)
+              dismiss()
+            } label: {
+              Label(writesInCloud ? "Write it for me · cloud" : "Write it for me",
+                    systemImage: writesInCloud ? "cloud" : "lightbulb.fill")
+                .font(.title2.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 64)
+            }
+            .buttonStyle(.bordered)
+            .tint(Theme.tint(for: .hinted))
+            .disabled(isEmpty)
+            Text(writesInCloud
+              ? "Speak says exactly what you typed. Write it for me sends a word or two, like “morning”, with the last few lines of the conversation to Google's Gemini model, which writes four full sentences to pick from. Words that touch something you keep on this device are written on the iPad instead."
+              : "Speak says exactly what you typed. Write it for me turns a word or two, like “morning”, into four full sentences to pick from.")
+              .font(.footnote)
               .foregroundStyle(.secondary)
-            ForEach(suggestions, id: \.self) { suggestion in
-              Button {
-                text = suggestion
-                focused = true
-              } label: {
-                Text(suggestion)
-                  .font(.title3)
-                  .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          if !suggestions.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+              Text("Or start from a suggestion and change it")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+              ForEach(suggestions, id: \.self) { suggestion in
+                Button {
+                  text = suggestion
+                  focused = true
+                } label: {
+                  Text(suggestion)
+                    .font(.title3)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
               }
-              .buttonStyle(.bordered)
             }
           }
         }
-        Spacer()
+        .padding(24)
       }
-      .padding(24)
+      .scrollBounceBehavior(.basedOnSize)
       .navigationTitle("Say it your way")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

@@ -19,6 +19,45 @@ struct StatusChip: View {
   }
 }
 
+/// A bordered button in the top bar.
+struct BarButton: View {
+  enum Form {
+    case titled
+    /// The icon alone, as tall as the titled form so the bar keeps its height when it switches.
+    case iconOnly
+    /// iPhone: the icon alone.
+    case compact
+  }
+
+  let title: LocalizedStringKey
+  let symbol: String
+  let form: Form
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      switch form {
+      case .titled:
+        Label(title, systemImage: symbol)
+          .frame(minHeight: 28)
+      case .iconOnly:
+        HStack(spacing: 0) {
+          Image(systemName: symbol)
+          // No width, but the title's line height.
+          Text(title).fixedSize().frame(width: 0).hidden()
+        }
+        .frame(minWidth: 28, minHeight: 28)
+      case .compact:
+        Image(systemName: symbol)
+          .frame(minWidth: 28, minHeight: 28)
+      }
+    }
+    .font(.subheadline.weight(.semibold))
+    .buttonStyle(.bordered)
+    .tint(.primary)
+  }
+}
+
 /// Shows the words the tiles were built on. Tapping it drops the hint and brings back the
 /// usual replies.
 struct HintChip: View {

@@ -79,6 +79,11 @@ final class MemoryStore: ObservableObject {
 
   // MARK: - Retrieval
 
+  /// True for a fact the app learned from a conversation, false for one the user typed.
+  func isLearned(_ fact: MemoryFact) -> Bool {
+    learned.contains(fact.id)
+  }
+
   /// Returns the few facts related to what was just said, ranked on the device by
   /// `FactRanker`.
   func relevant(to remark: String) -> [MemoryFact] {

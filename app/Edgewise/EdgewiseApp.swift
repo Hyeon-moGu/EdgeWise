@@ -12,6 +12,7 @@ struct EdgewiseApp: App {
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
       Snapshot.listenForCaptureRequests()
+      if Snapshot.requested != nil { Snapshot.logKeyboard() }
       // Scripted conversations skip the introduction.
       let arguments = ProcessInfo.processInfo.arguments
       if arguments.contains("-partnerscript") || arguments.contains("-live") {
@@ -29,7 +30,9 @@ struct EdgewiseApp: App {
           #if DEBUG
             if let name = Snapshot.requested {
               model.loadSnapshot(name)
-              try? await Task.sleep(for: .milliseconds(1200))
+              // The sheets with a text field wait for the keyboard to finish rising.
+              let raisesKeyboard = name == "type" || name == "theirwords"
+              try? await Task.sleep(for: .milliseconds(raisesKeyboard ? 2800 : 1200))
               Snapshot.capture(named: name)
               return
             }

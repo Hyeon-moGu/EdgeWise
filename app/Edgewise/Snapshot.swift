@@ -30,6 +30,16 @@
         "com.edgewise.hm.capture" as CFString, nil, .deliverImmediately)
     }
 
+    /// Prints the keyboard's frame when it comes up, since captures leave the keyboard out.
+    static func logKeyboard() {
+      NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+      ) { note in
+        let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        print("[Snapshot] keyboard up \(frame.map { "\($0)" } ?? "?")")
+      }
+    }
+
     @MainActor
     static func capture(named name: String) {
       guard let window = UIApplication.shared.connectedScenes
