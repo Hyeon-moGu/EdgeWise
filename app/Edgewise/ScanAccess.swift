@@ -93,6 +93,11 @@ final class ScanAccess: ObservableObject {
   @Published private(set) var sensitivity: Double
   /// Seconds a reply is shown as about to be said, during which it can be taken back.
   @Published private(set) var confirmDelay: Double
+  /// Whether a question to ask back is offered once a yes-or-no question was answered with
+  /// a nod or a shake ("Say this too?"). Off unless turned on: the small on-device model
+  /// writes it, and of 84 it wrote on the iPad many were ones nobody would ask ("Does the
+  /// window need cleaning?", "Why are you here right now?"); a nod says what is on offer.
+  @Published private(set) var offersQuestionBack: Bool
   /// The item highlighted right now: the one a tap would pick, or the reply being offered.
   @Published private(set) var focusID: String?
   /// The item about to be chosen; it is chosen when the countdown ends unless taken back.
@@ -148,6 +153,7 @@ final class ScanAccess: ObservableObject {
     static let interval = "scan.interval"
     static let sensitivity = "access.sensitivity"
     static let confirmDelay = "access.confirmDelay"
+    static let questionBack = "access.questionBack"
     static let pointer = "access.pointer"
   }
 
@@ -161,6 +167,7 @@ final class ScanAccess: ObservableObject {
     sensitivity = defaults.object(forKey: Key.sensitivity) as? Double ?? 0.5
     let savedDelay = defaults.double(forKey: Key.confirmDelay)
     confirmDelay = Self.confirmRange.contains(savedDelay) ? savedDelay : 1.6
+    offersQuestionBack = defaults.bool(forKey: Key.questionBack)
     Self.countdown = confirmDelay
     // Pointing with the face is switched off: tried on a device, turning the face down to a
     // lower tile is the first half of a nod, and replies were said that were not chosen. The
@@ -195,15 +202,17 @@ final class ScanAccess: ObservableObject {
 
   // MARK: - Settings
 
-  func setEnabled(_ enabled: Bool) {
+  /// - Parameter remembered: false for a test run, which must not leave the app answering
+  ///   to nods the next time it is opened.
+  func setEnabled(_ enabled: Bool, remembered: Bool = true) {
     isEnabled = enabled
-    UserDefaults.standard.set(enabled, forKey: Key.enabled)
+    if remembered { UserDefaults.standard.set(enabled, forKey: Key.enabled) }
     applyMethod()
   }
 
-  func setMethod(_ newValue: Method) {
+  func setMethod(_ newValue: Method, remembered: Bool = true) {
     method = newValue
-    UserDefaults.standard.set(newValue.rawValue, forKey: Key.method)
+    if remembered { UserDefaults.standard.set(newValue.rawValue, forKey: Key.method) }
     applyMethod()
   }
 
@@ -217,6 +226,12 @@ final class ScanAccess: ObservableObject {
     sensitivity = min(max(value, 0), 1)
     UserDefaults.standard.set(sensitivity, forKey: Key.sensitivity)
     processor.headThreshold = Self.headThreshold(for: sensitivity)
+  }
+
+  /// - Parameter remembered: false for a test run (see `setEnabled`).
+  func setOffersQuestionBack(_ offers: Bool, remembered: Bool = true) {
+    offersQuestionBack = offers
+    if remembered { UserDefaults.standard.set(offers, forKey: Key.questionBack) }
   }
 
   func setConfirmDelay(_ seconds: Double) {
@@ -341,9 +356,11 @@ final class ScanAccess: ObservableObject {
   /// The ids carry the replies' words, so when a tile's words change it is a new item and
   /// anything pointed at the old one is dropped.
   func setTargets(_ ids: [String], replyCount: Int, yes: String?, no: String?,
-                  immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil) {
+                  immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil,
+                  waitsForNo: Bool = false) {
     let new = GestureSelection.Targets(ids: ids, replyCount: replyCount, yes: yes, no: no,
-                                       immediate: immediate, tiles: tiles, skip: skip)
+                                       immediate: immediate, tiles: tiles, skip: skip,
+                                       waitsForNo: waitsForNo)
     guard new != targets else { return }
     targets = new
     if usesSignals {

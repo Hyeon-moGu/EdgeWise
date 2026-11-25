@@ -169,8 +169,10 @@ public enum DraftAudit {
         issues.append(.wrongSlot)
       }
       let key = ReplyParser.normalized(text)
-      if ReplyParser.isEcho(key, of: remarkSentences)
-        || ReplyParser.isEcho(ReplyParser.normalized(turnedRound(text)), of: remarkSentences) {
+      // "Good morning." to "Good morning!" is the answer, not the remark handed back.
+      if !SocialFormula.isSetAnswer(text, to: remark),
+         ReplyParser.isEcho(key, of: remarkSentences)
+         || ReplyParser.isEcho(ReplyParser.normalized(turnedRound(text)), of: remarkSentences) {
         issues.append(.echo)
       }
       if !invented(in: text, known: known).isEmpty { issues.append(.invented) }

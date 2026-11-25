@@ -17,9 +17,7 @@ final class MemoryStore: ObservableObject {
   private static let maximumFacts = 200
 
   init() {
-    let directory = FileManager.default.urls(for: .applicationSupportDirectory,
-                                             in: .userDomainMask)[0]
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = LocalFiles.directory
     fileURL = directory.appendingPathComponent("memory.json")
     learnedURL = directory.appendingPathComponent("memory-learned.json")
     if let data = try? Data(contentsOf: fileURL),

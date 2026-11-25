@@ -11,9 +11,7 @@ final class StyleStore: ObservableObject {
   private static let maximumSamples = 40
 
   init() {
-    let directory = FileManager.default.urls(for: .applicationSupportDirectory,
-                                             in: .userDomainMask)[0]
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = LocalFiles.directory
     fileURL = directory.appendingPathComponent("style.json")
     if let data = try? Data(contentsOf: fileURL),
        let saved = try? JSONDecoder().decode([String].self, from: data) {
@@ -25,7 +23,6 @@ final class StyleStore: ObservableObject {
   var summary: String? { StyleProfile.describe(samples) }
 
   /// A few of the user's own sentences; only ever given to the on-device model.
-  var examples: [String] { StyleProfile.examples(from: samples) }
 
   func add(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

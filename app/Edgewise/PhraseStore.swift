@@ -27,9 +27,7 @@ final class PhraseStore: ObservableObject {
   static let helpPhrase = "I need help. Please come here."
 
   init() {
-    let directory = FileManager.default.urls(for: .applicationSupportDirectory,
-                                             in: .userDomainMask)[0]
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = LocalFiles.directory
     fileURL = directory.appendingPathComponent("phrases.json")
     if let data = try? Data(contentsOf: fileURL),
        let saved = try? JSONDecoder().decode([String].self, from: data) {

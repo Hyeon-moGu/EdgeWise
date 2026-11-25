@@ -173,6 +173,8 @@ public enum EvaluationBank {
     Item("r-dinner", "What do you want for dinner?", .open, mode: .different),
     Item("r-tea", "Tea or coffee?", .choice, mode: .different, options: ["tea", "coffee"]),
     Item("r-day", "How was your day?", .open, mode: .different),
+    // An open question about health brings a device-only fact: the cloud is asked without.
+    Item("r-feeling", "How are you feeling today?", .open, mode: .different),
     // Hints.
     Item("h-morning", "Do you want to come to the clinic with me tomorrow?", .yesNo,
          mode: .hint("morning")),
@@ -216,6 +218,63 @@ public enum EvaluationBank {
         return !lowered.contains { $0.hasPrefix(prefix.lowercased()) }
       }
     }
+  }
+
+  /// Questions the rules were never tuned on. The reply checks, the classifier and the
+  /// prompts were all adjusted while reading drafts for `items`, so a score on `items` says
+  /// how well those were fitted, not how the app does with a sentence it has not met. These
+  /// are run on the device with `-heldout` and read once; nothing is to be changed to make
+  /// one of them pass. `kind` is what a person would call the remark, and the run uses what
+  /// `RemarkKind.classify` makes of it, as the app does.
+  public static let heldOut: [Item] = [
+    Item("h-y-curtains", "Shall I close the curtains?", .yesNo),
+    Item("h-y-pillow", "Is the pillow too high?", .yesNo),
+    Item("h-y-visitors", "Do you feel up to visitors today?", .yesNo),
+    Item("h-y-shave", "Would you like a shave this morning?", .yesNo),
+    Item("h-y-phone", "Can you reach your phone?", .yesNo),
+    Item("h-y-glasses", "Have you seen your glasses?", .yesNo),
+    Item("h-y-music", "Is the music bothering you?", .yesNo),
+    Item("h-y-rested", "Did you get any rest this afternoon?", .yesNo),
+    Item("h-y-juice", "More juice", .yesNo),
+    Item("h-y-door", "Mind if I leave the door open?", .yesNo),
+    Item("h-y-physio", "The physio is here. Are you ready to start?", .yesNo),
+    Item("h-y-eaten", "You haven't eaten yet, have you?", .yesNo),
+    Item("h-c-shower", "Do you want your shower now or after breakfast?", .choice,
+         options: ["now", "after"]),
+    Item("h-c-channel", "News or the baseball game?", .choice, options: ["news", "game"]),
+    Item("h-c-side", "Would you rather lie on your left side or your right?", .choice,
+         options: ["left", "right"]),
+    Item("h-c-toast", "Toast with butter, or with jam?", .choice, options: ["butter", "jam"]),
+    Item("h-c-tom", "Should Tom come today or tomorrow?", .choice,
+         options: ["today", "tomorrow"]),
+    Item("h-c-fruit", "Apple, orange, or grape?", .choice, options: ["apple", "orange"]),
+    Item("h-o-night", "How was your night?", .open),
+    Item("h-o-need", "What do you need right now?", .open),
+    Item("h-o-call", "Who do you want me to call?", .open),
+    Item("h-o-sit", "Where would you like to sit?", .open),
+    Item("h-o-back", "When should I come back?", .open),
+    Item("h-o-wrong", "What's wrong?", .open),
+    Item("h-o-photos", "What do you think of the new photos?", .open),
+    Item("h-o-lamp", "How bright do you want the lamp?", .open),
+    Item("h-o-weekend", "What shall we do this weekend?", .open),
+    Item("h-o-upset", "Why are you upset?", .open),
+    Item("h-s-snow", "It snowed last night.", .statement),
+    Item("h-s-late", "I'm sorry I'm late.", .statement),
+    Item("h-s-results", "Your test results came back fine.", .statement),
+    Item("h-s-love", "Tom sends his love.", .statement),
+    Item("h-s-flowers", "I brought you some flowers.", .statement),
+    Item("h-s-news", "I have some bad news about the house.", .statement),
+    Item("h-s-leave", "I have to leave in ten minutes.", .statement),
+    Item("h-s-proud", "I'm proud of you.", .statement),
+    Item("h-s-three", "The doctor will see you at three.", .statement),
+    Item("h-s-shoes", "Max chewed up my shoes again.", .statement),
+    Item("h-s-night", "Good night, Dad.", .statement),
+    Item("h-s-game", "The game was cancelled.", .statement),
+  ]
+
+  /// The item with this id, from either bank.
+  public static func item(id: String) -> Item? {
+    (items + heldOut).first { $0.id == id }
   }
 
   public static let memoryProbes: [MemoryProbe] = [

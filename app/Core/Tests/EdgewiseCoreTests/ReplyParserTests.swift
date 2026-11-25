@@ -122,8 +122,13 @@ final class ReplyParserFillingTests: XCTestCase {
     let parsed = ReplyParser.parse(text, roles: yesNo, echoOf: remark, complete: true)
     let filled = ReplyParser.filling(parsed, roles: yesNo)
     XCTAssertEqual(filled.map(\.slot), [0, 1, 2, 3])
-    XCTAssertEqual(filled[2].text, "Can you tell me more?")
+    XCTAssertEqual(filled[2].text, "Why do you ask?")
     XCTAssertEqual(filled[2].role, .ask)
+    // After a statement there is something to hear more about.
+    let statement = RemarkKind.statement.roles
+    let told = ReplyParser.parse("1. I see.\n2. That is hard.\n4. Let's call them.",
+                                 roles: statement, complete: true)
+    XCTAssertEqual(ReplyParser.filling(told, roles: statement)[2].text, "Can you tell me more?")
   }
 
   func testSlotsWithNoNeutralWordingStayEmpty() {
@@ -143,7 +148,7 @@ final class ReplyParserFillingTests: XCTestCase {
   func testAStandInIsNotAddedTwice() {
     let parsed = ReplyParser.parse("1. Yes.\n2. I'm not sure.", roles: yesNo, complete: true)
     let filled = ReplyParser.filling(parsed, roles: yesNo)
-    XCTAssertEqual(filled.map(\.text), ["Yes.", "I'm not sure.", "Can you tell me more?"])
+    XCTAssertEqual(filled.map(\.text), ["Yes.", "I'm not sure.", "Why do you ask?"])
   }
 }
 
@@ -207,7 +212,7 @@ final class ReplyParserCheckTests: XCTestCase {
                                    complete: true)
     let filled = ReplyParser.filling(parsed, roles: yesNo)
     XCTAssertEqual(filled.map(\.slot), [0, 1, 2, 3])
-    XCTAssertEqual(filled[2].text, "Can you tell me more?")
+    XCTAssertEqual(filled[2].text, "Why do you ask?")
   }
 
   func testChoiceRepliesLoseOnlyTheYesOrNoInFront() {
@@ -225,6 +230,43 @@ final class ReplyParserCheckTests: XCTestCase {
                                         "I want to see my daughter."])
   }
 
+  func testAGreetingGetsItsSetAnswer() {
+    // Seen on 2026-11-25: "I like this greeting." and "I feel happy now." to "Good morning!".
+    let statement = RemarkKind.statement.roles
+    let text = "1. I like this greeting.\n2. I feel happy now.\n3. What time is it?"
+      + "\n4. Let's eat breakfast."
+    let parsed = ReplyParser.parse(text, roles: statement, echoOf: "Good morning!",
+                                   context: [], complete: true)
+    XCTAssertEqual(parsed.map(\.text), ["Good morning.", "It's good to see you.",
+                                        "What time is it?", "Let's eat breakfast."])
+    XCTAssertEqual(parsed.map(\.slot), [0, 1, 2, 3])
+    // The set answer is there before the model has written a line.
+    XCTAssertEqual(ReplyParser.parse("", roles: statement, echoOf: "Thanks for listening to me.",
+                                     complete: false).map(\.text),
+                   ["You're welcome.", "Anytime."])
+    // Asked for other replies after seeing it: the model's own lines are used.
+    let again = ReplyParser.parse(text, roles: statement, echoOf: "Good morning!",
+                                  excluding: ["Good morning.", "It's good to see you."],
+                                  context: [], complete: true)
+    XCTAssertEqual(again.first?.text, "I like this greeting.")
+    // A question after the greeting is answered as a question.
+    let yesNo = RemarkKind.yesNo.roles
+    let asked = ReplyParser.parse("1. Yes, I slept well.\n2. No, I did not.", roles: yesNo,
+                                  echoOf: "Good morning! Did you sleep well?", complete: true)
+    XCTAssertEqual(asked.map(\.text), ["Yes, I slept well.", "No, I did not."])
+  }
+
+  func testTheRemarkHandedBackAsSomethingSaidIsDropped() {
+    // Seen on 2026-11-25, four runs of five.
+    let text = "1. I said, \"Damn, the car won't start.\"\n2. I feel frustrated."
+      + "\n3. Why won't the car start?\n4. Let's check the battery."
+    let parsed = ReplyParser.parse(text, roles: RemarkKind.statement.roles,
+                                   echoOf: "Damn, the car won't start.", context: [],
+                                   complete: true)
+    XCTAssertEqual(parsed.map(\.text), ["I feel frustrated.", "Why won't the car start?",
+                                        "Let's check the battery."])
+  }
+
   func testRepliesThatDifferInOneWordAreAllKept() {
     // B12 and B13, measured.
     let open = RemarkKind.open.roles
@@ -233,12 +275,12 @@ final class ReplyParserCheckTests: XCTestCase {
                                      context: [], complete: true).map(\.text),
                    ["It was quiet.", "It was busy.", "How was your weekend?", "I don’t know."])
     let seats = "1. Yes, I want front seats.\n2. No, I don’t need front seats."
-      + "\n3. Is this section crowded?\n4. I’m not sure, I’ll check."
+      + "\n3. Is this section crowded?\n4. I’m not sure yet."
     XCTAssertEqual(ReplyParser.parse(seats, roles: yesNo,
                                      echoOf: "Great. Do you want me to get tickets near the front?",
                                      context: [], complete: true).map(\.text),
                    ["Yes, I want front seats.", "No, I don’t need front seats.",
-                    "Is this section crowded?", "I’m not sure, I’ll check."])
+                    "Is this section crowded?", "I’m not sure yet."])
     // Each pair also stays when it arrives after two kept replies, where the rule applies.
     for (first, second) in [("It was quiet.", "It was busy."), ("I want pasta.", "I want pizza."),
                             ("My day was okay.", "My day was good.")] {

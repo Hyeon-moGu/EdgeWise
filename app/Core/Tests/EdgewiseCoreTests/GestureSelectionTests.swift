@@ -30,6 +30,34 @@ final class GestureSelectionTests: XCTestCase {
     _ = selection.handle(.yes, at: 7.5)         // not no
   }
 
+  // MARK: - Replies to something that asks for no answer
+
+  /// A statement was made, or nobody has spoken yet: the replies are there, none on offer.
+  private func statement() -> GestureSelection {
+    var selection = GestureSelection(confirmDelay: 1.2)
+    selection.setTargets(.init(ids: replies + [wayOut], replyCount: 4, immediate: [wayOut],
+                               waitsForNo: true), at: 0)
+    return selection
+  }
+
+  func testANodAfterAStatementSaysNothing() {
+    // Seen on the iPad: the idle app said "Hi, how are you?" after a nod at nobody.
+    var selection = statement()
+    XCTAssertNil(selection.offered)
+    XCTAssertEqual(selection.handle(.yes, at: 5), [])
+    XCTAssertNil(selection.pending)
+    XCTAssertEqual(selection.tick(at: 8), [])
+    XCTAssertEqual(selection.handle(.yes, at: 9), [])
+  }
+
+  func testAShakeAfterAStatementStartsTheOffers() {
+    var selection = statement()
+    XCTAssertEqual(selection.handle(.no, at: 5), [.offered("tile-0")])
+    XCTAssertEqual(selection.handle(.no, at: 6), [.offered("tile-1")])
+    XCTAssertEqual(selection.handle(.yes, at: 7), [.armed("tile-1")])
+    XCTAssertEqual(selection.tick(at: 8.3), [.select("tile-1")])
+  }
+
   // MARK: - The question back, after a yes-or-no answer
 
   /// After the yes or no was said: only the question back is offered, and a shake passes.

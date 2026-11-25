@@ -37,6 +37,50 @@ final class RemarkKindTests: XCTestCase {
                    "Are you cold?")
   }
 
+  func testWordsThatCarryARemarkOnMayLeaveTheQuestionAsItWas() {
+    let asked = "Did you sleep well last night?"
+    XCTAssertTrue(RemarkKind.asksTheSame("Did you sleep well last night? I hope you did.",
+                                         as: asked))
+    // Heard on the iPad from someone else in the room, right after the question.
+    XCTAssertTrue(RemarkKind.asksTheSame("Did you sleep well last night? Antonio.", as: asked))
+    // The second half changes what is asked.
+    XCTAssertFalse(RemarkKind.asksTheSame("Do you want the lights off? Or a little on?",
+                                          as: "Do you want the lights off?"))
+    XCTAssertFalse(RemarkKind.asksTheSame("Hi. Did you sleep well last night?", as: "Hi."))
+    XCTAssertFalse(RemarkKind.asksTheSame("Did you sleep well? Are you in pain?",
+                                          as: "Did you sleep well?"))
+    XCTAssertFalse(RemarkKind.asksTheSame("Emily is coming on Sunday. She is bringing the kids.",
+                                          as: "Emily is coming on Sunday."))
+    // The question is taken back.
+    XCTAssertFalse(RemarkKind.asksTheSame("Do you want the window open? Actually, never mind.",
+                                          as: "Do you want the window open?"))
+    XCTAssertFalse(RemarkKind.asksTheSame("Do you want the window open? No, wait.",
+                                          as: "Do you want the window open?"))
+  }
+
+  func testAQuestionThatSaysNothingAboutItsKind() {
+    // Found in review, 2026-11-25: a nod would have answered this one.
+    XCTAssertEqual(RemarkKind.classify("Your pain, on a scale of one to ten?"), .open)
+    XCTAssertEqual(RemarkKind.classify("Your date of birth?"), .open)
+    XCTAssertEqual(RemarkKind.classify("Your daughter is coming on Sunday?"), .yesNo)
+    XCTAssertEqual(RemarkKind.classify("Tickets near the front?"), .yesNo)
+    // What a helper asks in a few words stays yes or no.
+    for remark in ["You okay", "Want some water", "More tea?", "Need anything from the kitchen?",
+                   "Feeling any better this afternoon?", "You okay with that plan for Friday?",
+                   "Ready for your bath now, Sam?", "Coming to dinner with us on Friday?"] {
+      XCTAssertEqual(RemarkKind.classify(remark), .yesNo, remark)
+    }
+  }
+
+  func testAShortTagPressesTheQuestionBeforeIt() {
+    XCTAssertEqual(RemarkKind.classify("How do you feel? Like, honestly?"), .open)
+    XCTAssertEqual(RemarkKind.focus(of: "How do you feel? Like, honestly?"), "How do you feel?")
+    XCTAssertEqual(RemarkKind.classify("What do you want for dinner? Really?"), .open)
+    // A tag after a statement is the question; a second real question is the one to answer.
+    XCTAssertEqual(RemarkKind.classify("It's cold in here. Right?"), .yesNo)
+    XCTAssertEqual(RemarkKind.focus(of: "Did you eat? Are you sure?"), "Are you sure?")
+  }
+
   func testSoundsAloneAreNotARemark() {
     // Heard on the iPad between real remarks.
     XCTAssertTrue(RemarkKind.isOnlySounds("Oh."))

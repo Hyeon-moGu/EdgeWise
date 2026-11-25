@@ -33,10 +33,16 @@ public struct Turn: Identifiable, Equatable, Sendable {
   public let id = UUID()
   public let speaker: Speaker
   public let text: String
+  /// True for something the user said that may carry what is kept on the device: a reply
+  /// drafted with a device-only fact in view ("Yes, I took my riluzole this morning."), a
+  /// sentence the user typed (facts learned from it start device-only), or one of their own
+  /// earlier sentences. Such a line is never put in a request that may reach the cloud.
+  public let staysOnDevice: Bool
 
-  public init(speaker: Speaker, text: String) {
+  public init(speaker: Speaker, text: String, staysOnDevice: Bool = false) {
     self.speaker = speaker
     self.text = text
+    self.staysOnDevice = staysOnDevice
   }
 }
 
@@ -131,6 +137,27 @@ public enum RemarkKind: String, Sendable {
     }
   }
 
+  /// A second wording of the same slots, to be measured against `slotMeanings` on the device
+  /// (`tools/device.sh evaluate 3 -trialwording`, then `compare`); whichever loses is
+  /// removed. It differs in the third line, and in the second for a statement. In the 360
+  /// drafts of 2026-11-25 "asks a new question about it" gave "What does tea taste like?"
+  /// to "Tea or coffee?" and "Did I forget again?" to "Did you take your medicine?", and
+  /// "says how the user feels about it" gave "I feel heard, I think."
+  public var trialSlotMeanings: String {
+    switch self {
+    case .yesNo:
+      "1 says yes, 2 says no, 3 asks the other person a short question about it, 4 is unsure or says later."
+    case .choice:
+      "1 picks the first option, 2 picks the second option, 3 asks which one the other person would pick, 4 wants something else."
+    case .open:
+      "1 and 2 are two different short answers, 3 asks the other person the same thing, 4 does not know."
+    case .statement:
+      "1 reacts to what they said, 2 adds a short comment of the user's own, 3 asks the other person a question about it, 4 proposes a next step."
+    case .scene:
+      slotMeanings
+    }
+  }
+
   /// Decides the kind from the wording alone. Rules rather than a model call: it is instant,
   /// it never fails, and the small on-device model was unreliable at branching by itself.
   ///
@@ -155,6 +182,15 @@ public enum RemarkKind: String, Sendable {
     let parts = clauses(of: target)
     for (index, clause) in parts.enumerated().reversed() {
       if let kind = clauseKind(clause, isFirst: index == 0) { return kind }
+    }
+    // Nothing in it says what kind of question it is, and most such questions are offers
+    // that a yes or a no answers ("More tea?", "Tickets near the front?", "Feeling better?").
+    // One that only names something of the user's asks for it: "Your pain, on a scale of
+    // one to ten?" and "Your date of birth?" got YES and NO tiles, which a nod would have
+    // answered (review, 2026-11-25). "Your daughter is coming?" has a verb and is yes or no.
+    let plainWords = stripped(all)
+    if plainWords.first == "your", !plainWords.contains(where: auxiliaries.contains) {
+      return .open
     }
     return .yesNo
   }
@@ -198,6 +234,26 @@ public enum RemarkKind: String, Sendable {
     if !rest.isEmpty { sentences.append(rest) }
     return sentences
   }
+
+  /// True when the words that carried `base` on left what is asked as it was: "Did you sleep
+  /// well last night? I hope you did." still asks about last night, so the replies on screen
+  /// for `base` stay. "Do you want the lights off? Or a little on?" and "Hi. Did you sleep
+  /// well?" ask something else than their first half did.
+  public static func asksTheSame(_ carriedOn: String, as base: String) -> Bool {
+    func key(_ text: String) -> String {
+      focus(of: text).lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+    }
+    // "Do you want the window open? Actually, never mind." takes the question back: the
+    // replies to it must not stay on offer.
+    let added = Set(words(plain(String(carriedOn.dropFirst(base.count)))))
+    guard added.isDisjoint(with: takesBack) else { return false }
+    return classify(carriedOn) == classify(base) && key(carriedOn) == key(base)
+  }
+
+  /// Words that change or withdraw what was just asked.
+  private static let takesBack: Set<String> = [
+    "never", "not", "no", "don't", "instead", "actually", "forget", "wait", "sorry", "rather",
+  ]
 
   /// True when only sounds were heard, no words: "Oh.", "Hmm.", "Mm-hm." Live listening
   /// picks these up from the room and from the person using the app (seen on the iPad: "Oh."
@@ -285,7 +341,15 @@ public enum RemarkKind: String, Sendable {
     // "Tell me the truth, please." presses too; "Tell me the truth about Emily." asks.
     let presses = rest(afterLeading: "tell me the truth", in: stripped(words(plain(last))))
       .map { stripped(Array($0)).isEmpty } ?? false
-    return presses && asking.count > 1 ? asking[asking.count - 2] : last
+    if presses, asking.count > 1 { return asking[asking.count - 2] }
+    // "How do you feel? Like, honestly?" and "Did you eat? Really?" press the question
+    // before them; a word or two with nothing that opens a question asks nothing new.
+    let tag = stripped(words(plain(last)))
+    if asking.count > 1, tag.count <= 2,
+       !tag.contains(where: { isOpener($0) || auxiliaries.contains($0) }) {
+      return asking[asking.count - 2]
+    }
+    return last
   }
 
   /// True when the sentence asks for an answer: a question, or a request that is not worded

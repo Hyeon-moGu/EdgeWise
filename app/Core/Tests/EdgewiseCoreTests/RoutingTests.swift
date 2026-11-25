@@ -84,7 +84,6 @@ final class DraftPromptTests: XCTestCase {
   private let riluzole = MemoryFact(text: "Takes riluzole twice a day.", tier: .deviceOnly)
   private let als = MemoryFact(text: "Was diagnosed with ALS two years ago.", tier: .deviceOnly)
   private let tea = MemoryFact(text: "Prefers tea over coffee.", tier: .shareable)
-  private let typed = ["I'd rather stay in.", "Not today, thanks."]
   /// Drafted on the device with the riluzole fact in front of the model.
   private let shownWithPrivateFact = ["Yes, I took my riluzole after lunch.", "Not yet."]
 
@@ -94,7 +93,7 @@ final class DraftPromptTests: XCTestCase {
 
   private func request(facts: [MemoryFact], avoid: [String] = [], hint: Bool = false)
     -> DraftRequest {
-    DraftRequest(history: history, pendingPartner: nil, facts: facts, examples: typed,
+    DraftRequest(history: history, pendingPartner: nil, facts: facts,
                  avoid: avoid, reminder: "Give four replies.", isHint: hint)
   }
 
@@ -131,6 +130,26 @@ final class DraftPromptTests: XCTestCase {
     }
   }
 
+  func testWhatTheUserSaidFromAPrivateFactIsNotSentAsAConversationLine() {
+    // The reply was drafted on the device from the riluzole fact and then said; a later
+    // request to Gemini must not carry it as history. Found in review, 2026-11-25.
+    let said = [
+      Turn(speaker: .partner, text: "Did you take your medicine?"),
+      Turn(speaker: .user, text: "Yes, I took my riluzole this morning.", staysOnDevice: true),
+      Turn(speaker: .partner, text: "Good. What do you want for dinner?"),
+    ]
+    let request = DraftRequest(history: said, pendingPartner: nil, facts: [tea],
+                               reminder: "Give four replies.")
+    for plan in allPlans {
+      for step in plan.steps {
+        let text = DraftPrompt.text(request, for: step, in: plan)
+        XCTAssertEqual(text.contains("riluzole"), !step.mayReachCloud, "\(plan) \(step)")
+        // What the other person said is still there, so the question can be answered.
+        XCTAssertTrue(text.contains("What do you want for dinner?"), "\(plan) \(step)")
+      }
+    }
+  }
+
   func testRejectedTilesDraftedWithPrivateFactsAreNotSent() {
     let plan = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
                                 privateFactsRelevant: true, askedForDifferent: true, hint: false)!
@@ -149,40 +168,60 @@ final class DraftPromptTests: XCTestCase {
     XCTAssertTrue(text.contains("Do not repeat these earlier suggestions: Not yet."))
   }
 
-  func testTheUsersOwnSentencesStayOnTheDevice() {
+  func testWhatTheUserTypedIsNotSentAsAConversationLineToTheCloud() {
+    let said = [
+      Turn(speaker: .partner, text: "How are you today?"),
+      Turn(speaker: .user, text: "My hands are worse this week.", staysOnDevice: true),
+      Turn(speaker: .partner, text: "I'm sorry. Do you want tea?"),
+    ]
+    let request = DraftRequest(history: said, pendingPartner: nil, facts: [],
+                               reminder: "Give four replies.")
     for plan in allPlans {
       for step in plan.steps {
-        let text = DraftPrompt.text(request(facts: [], hint: false), for: step, in: plan)
-        XCTAssertEqual(text.contains("Not today, thanks."), !step.mayReachCloud, "\(plan) \(step)")
+        let text = DraftPrompt.text(request, for: step, in: plan)
+        XCTAssertEqual(text.contains("My hands are worse"), !step.mayReachCloud, "\(plan) \(step)")
       }
     }
   }
 
-  func testTheCloudGetsFourLinesAndTheDeviceSix() {
-    func lines(_ text: String) -> Int {
+  func testTheDeviceGetsTheRemarkAndTheExchangeBeforeIt() {
+    func lines(_ text: String) -> [String] {
       text.components(separatedBy: "\n").filter { $0.hasPrefix("Other person:")
-        || $0.hasPrefix("The user said:") }.count
+        || $0.hasPrefix("The user said:") }
     }
     let usual = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
                                  privateFactsRelevant: false, askedForDifferent: false, hint: false)!
-    XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: usual.first, in: usual)), 6)
-    XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: .cloud, in: usual)), 4)
+    // Lines 1 to 8 with the user on the even ones; the remark being answered is the last.
+    let asked = Array(history.dropLast())
+    XCTAssertEqual(lines(DraftPrompt.text(DraftRequest(history: asked, pendingPartner: nil,
+                                                       facts: [], reminder: "R"),
+                                          for: usual.first, in: usual)),
+                   ["Other person: Line 5.", "The user said: Line 6.", "Other person: Line 7."])
+    // While the other person is still talking, their words so far are the third line.
+    XCTAssertEqual(lines(DraftPrompt.text(DraftRequest(history: history,
+                                                       pendingPartner: "Line 9 so far",
+                                                       facts: [], reminder: "R"),
+                                          for: usual.first, in: usual)),
+                   ["Other person: Line 7.", "The user said: Line 8.",
+                    "Other person: Line 9 so far"])
+    XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: .cloud, in: usual)).count, 4)
 
     let different = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
                                      privateFactsRelevant: false, askedForDifferent: true,
                                      hint: false)!
     XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: .cloudThenDevice,
-                                          in: different)), 4)
+                                          in: different)).count, 4)
 
     let noModel = RoutePlan.decide(onDeviceAvailable: false, cloudAllowed: true,
                                    privateFactsRelevant: false, askedForDifferent: false,
                                    hint: false)!
-    XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: noModel.first, in: noModel)), 4)
+    XCTAssertEqual(lines(DraftPrompt.text(request(facts: []), for: noModel.first, in: noModel))
+      .count, 4)
 
     for plan in allPlans {
-      for step in plan.steps where step.mayReachCloud {
-        XCTAssertLessThanOrEqual(lines(DraftPrompt.text(request(facts: []), for: step, in: plan)),
-                                 DraftPrompt.deviceHistoryLines)
+      for step in plan.steps {
+        XCTAssertLessThanOrEqual(lines(DraftPrompt.text(request(facts: []), for: step, in: plan))
+          .count, DraftPrompt.cloudHistoryLines)
       }
     }
   }

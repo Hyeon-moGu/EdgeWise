@@ -15,8 +15,9 @@
     static func run(engine: ReplyEngine, runs: Int) async {
       // The style learned from what was typed on this iPad would make two runs differ for
       // reasons the bank does not control.
-      engine.setStyle(summary: nil, examples: [])
+      engine.setStyle(summary: nil)
       ReplyEngine.hintsStayOnDevice = ProcessInfo.processInfo.arguments.contains("-hintdevice")
+      ReplyEngine.usesTrialWording = ProcessInfo.processInfo.arguments.contains("-trialwording")
       await engine.prepare()
       let config = AppConfig.shared
       print("[Eval] START \(runs) \(runs == 1 ? "run" : "runs"), "
@@ -27,14 +28,18 @@
         + "\(ReplyEngine.requestFingerprint)"
         + (config.replyInstructions != nil ? " · instructions from Remote Config" : "")
         + (ReplyEngine.hintsStayOnDevice ? " · hints on the device first" : "")
+        + (ReplyEngine.usesTrialWording ? " · trial wording" : "")
         + " · style profile cleared, model loaded before timing")
       var drafts: [EvaluationRecord] = []
       var memory: [MemoryRecord] = []
+      // `-heldout`: the questions nothing was tuned on, read once (see `EvaluationBank`).
+      let heldOut = ProcessInfo.processInfo.arguments.contains("-heldout")
+      if heldOut { print("[Eval] held-out bank, \(EvaluationBank.heldOut.count) questions") }
       for run in 1 ... max(runs, 1) {
-        for item in EvaluationBank.items {
+        for item in heldOut ? EvaluationBank.heldOut : EvaluationBank.items {
           drafts.append(await draft(item, run: run, engine: engine))
         }
-        for probe in EvaluationBank.memoryProbes {
+        for probe in heldOut ? [] : EvaluationBank.memoryProbes {
           memory.append(await learn(probe, run: run, engine: engine))
         }
         // A table after every run, so a hang late in the evaluation does not lose it all.
@@ -70,6 +75,7 @@
                                     raw: nil, shown: nil)
 
       print("[Eval] item \(item.id) run \(run)")
+      if kind != item.kind { print("[Eval]   read as \(kind.rawValue), meant \(item.kind.rawValue)") }
       var avoid: [String] = []
       if item.mode == .different {
         // The draft the user turned down. Without it there is nothing to differ from, so the

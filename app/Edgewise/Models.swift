@@ -25,6 +25,8 @@ struct RouteEvent: Identifiable {
     case replies, photo, memory
     /// A reply the user gave before, shown again without asking any model.
     case recall
+    /// The question offered after a yes-or-no answer, written on the device.
+    case question
   }
 
   let id = UUID()

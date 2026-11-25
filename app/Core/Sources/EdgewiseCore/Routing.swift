@@ -51,9 +51,10 @@ public enum RouteReason: String, Sendable, Equatable, CaseIterable {
 /// The small on-device model answers in about a second and sees everything; it drafts by
 /// default. Gemini is asked first only when the user has said the on-device draft is not what
 /// they mean: "Different replies", or a hint typed in their own words. It is the fallback when
-/// the device has no model or cannot answer. Measured on an M1 iPad: 93 on-device drafts all
-/// finished within 1.5 s, while cloud drafts took 1.6 to 12.5 s, so the cloud is not used to
-/// race a slow device.
+/// the device has no model or cannot answer. Measured on an M1 iPad (2026-11-25): on-device
+/// drafts took a median 1.2 s in an evaluation with nothing else running (1.7 s in live use,
+/// with listening and the camera on); cloud drafts took a median 1.6 s when they came, and
+/// 6 of 45 did not come within the time limit. So the cloud is not used to race the device.
 public struct RoutePlan: Equatable, Sendable {
   public enum Step: Equatable, Sendable {
     /// The on-device model alone. The request may carry everything relevant.
@@ -152,8 +153,6 @@ public struct DraftRequest: Sendable {
   public var pendingPartner: String?
   /// The remembered facts relevant to this request, of both tiers.
   public var facts: [MemoryFact]
-  /// Sentences the user typed themselves, to show how they talk.
-  public var examples: [String]
   /// Replies already shown for this remark.
   public var avoid: [String]
   /// The closing line: what to write, and the remark being answered.
@@ -163,12 +162,11 @@ public struct DraftRequest: Sendable {
   public var isHint: Bool
 
   public init(history: [Turn], pendingPartner: String?, facts: [MemoryFact],
-              examples: [String] = [], avoid: [String] = [], reminder: String,
+              avoid: [String] = [], reminder: String,
               isHint: Bool = false) {
     self.history = history
     self.pendingPartner = pendingPartner
     self.facts = facts
-    self.examples = examples
     self.avoid = avoid
     self.reminder = reminder
     self.isHint = isHint
@@ -183,17 +181,26 @@ public struct DraftRequest: Sendable {
 ///
 /// A request that may reach the cloud never carries:
 /// - a device-only fact;
-/// - the user's own typed sentences given as examples of how they talk (what the user said
-///   in this conversation is part of the history lines, like the other person's words);
+/// - a line of the conversation that the user said from a device-only fact, typed, or took
+///   from their own earlier sentences (`Turn.staysOnDevice`);
 /// - the replies already shown, when a device-only fact was relevant: those were drafted on
 ///   the device with that fact in front of the model ("Yes, I took my blood pressure pill."),
 ///   so naming them would hand the fact over. Repeats are still removed on the device
 ///   (`ReplyParser.parse(excluding:)`).
 /// It carries the last few lines of the conversation (four when the cloud is the model
 /// expected to answer), the shareable facts and the remark being answered.
+///
+/// The user's typed sentences are no longer sent as examples of how they talk, to either
+/// model: the small one copies examples, and they were only ever in requests pinned to the
+/// device, so replies changed with the route. The habit summary (`StyleProfile`) remains.
 public enum DraftPrompt {
-  /// Conversation lines sent when the on-device model is expected to answer.
-  public static let deviceHistoryLines = 6
+  /// Conversation lines sent when the on-device model is expected to answer: the remark and
+  /// the exchange before it. Six were sent until 2026-11-25, and the small model answered
+  /// from them: "Are you warm enough, or should I get another blanket?" got "My pain is
+  /// still strong." from a question two remarks earlier, and a question about the lights got
+  /// "Why did the doctor come?". What a remark needs from before it ("And you?", "Why?") is
+  /// in the exchange it follows.
+  public static let deviceHistoryLines = 3
   /// Conversation lines sent when the cloud is expected to answer, and for every hint.
   public static let cloudHistoryLines = 4
 
@@ -218,13 +225,14 @@ public enum DraftPrompt {
     if !facts.isEmpty {
       lines.append("Notes about the user: " + facts.map(\.text).joined(separator: " "))
     }
-    if !cloud, !request.isHint, !request.examples.isEmpty {
-      lines.append("Things the user has said before, to show how they talk (do not reuse them): "
-        + request.examples.joined(separator: " / "))
-    }
     let count = request.isHint || plan.expectsCloud(step) ? cloudHistoryLines
       : deviceHistoryLines
-    lines.append(contentsOf: request.history.suffix(count).map(promptLine))
+    // The stored note is not the only way a device-only fact could travel: a reply drafted
+    // from it and then said is a line of the conversation. Those lines stay behind too.
+    let history = cloud ? request.history.filter { !$0.staysOnDevice } : request.history
+    // The remark still being spoken is a line of its own below, and counts as one.
+    let before = request.pendingPartner == nil ? count : count - 1
+    lines.append(contentsOf: history.suffix(before).map(promptLine))
     if let pending = request.pendingPartner {
       lines.append("Other person: \(pending)")
     }

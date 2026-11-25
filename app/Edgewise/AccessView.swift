@@ -99,6 +99,19 @@ struct AccessView: View {
           }
         }
 
+        if access.method.usesFace {
+          Section {
+            Toggle("Offer a question to ask back", isOn: Binding(
+              get: { access.offersQuestionBack },
+              set: { access.setOffersQuestionBack($0) }
+            ))
+          } header: {
+            Text("After a yes or a no")
+          } footer: {
+            Text("Once your answer is said, one question you could ask next is shown with “Say this too?”. \(access.method.yesName) says it, \(access.method.noName.lowercased()) passes. It is written on this device and does not always fit.")
+          }
+        }
+
         // Only scanning with a tap moves by itself; with nods and shakes nothing moves until
         // the user does, so there is no speed to set.
         if access.method == .tapScan {

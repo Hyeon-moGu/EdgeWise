@@ -491,14 +491,16 @@ struct ConversationView: View {
     let replies = model.replies
     let thinking = model.isThinking && !model.keepsTilesWhileThinking
     let placed = replies.contains { $0.slot != nil }
-    // With nods and shakes a yes-or-no question is answered straight away, so the last
-    // tile ("Not sure") could never be chosen: it is left out. The question back in the
-    // third is offered once the answer has been said.
-    let hidesLast = usesLadder && Array(model.pendingRoles.prefix(2)) == [.yes, .no]
+    // With nods and shakes a yes-or-no question is answered straight away, so the question
+    // back and "Not sure" in the lower tiles could never be chosen: they are left out, and
+    // only yes and no are shown. "I'm not sure." is behind "None of these"; a question to
+    // ask back is offered after the answer when that is turned on (Access). A sentence of
+    // the user's own from last time stays.
+    let onlyYesAndNo = usesLadder && Array(model.pendingRoles.prefix(2)) == [.yes, .no]
     return (0 ..< 4).map { index in
       let reply = placed ? replies.first { $0.slot == index }
         : (index < replies.count ? replies[index] : nil)
-      if hidesLast, index == 3, reply != nil { return .empty }
+      if onlyYesAndNo, index >= 2, reply?.role != .usual { return .empty }
       if let reply { return .reply(reply) }
       // Tiles fill in one by one as the model writes them; the rest show progress.
       if thinking {
@@ -692,15 +694,17 @@ struct ConversationView: View {
   /// What "None of these" opens, for someone answering with nods and shakes when none of the
   /// replies fits. Asking for a yes-or-no question is what ICU nurses are taught to do with a
   /// patient whose answers are nods: turn the question into ones a nod can answer.
-  private enum MenuItem: String, CaseIterable {
-    case different, yesNo, phrases, help
+  private enum MenuItem: String {
+    case unsure, different, yesNo, phrases, help
 
     static let askForYesNo = "Please ask me a yes-or-no question."
+    static let notSure = "I'm not sure."
 
     var id: String { "menu-\(rawValue)" }
 
     var title: String {
       switch self {
+      case .unsure: "“\(Self.notSure)”"
       case .different: "Different replies"
       case .yesNo: "“\(Self.askForYesNo)”"
       case .phrases: "My phrases"
@@ -710,6 +714,7 @@ struct ConversationView: View {
 
     var symbol: String {
       switch self {
+      case .unsure: "questionmark.circle.fill"
       case .different: "arrow.triangle.2.circlepath"
       case .yesNo: "questionmark.bubble.fill"
       case .phrases: "star.fill"
@@ -723,7 +728,22 @@ struct ConversationView: View {
     }
 
     /// False for the ones that only change the screen.
-    var speaks: Bool { self == .yesNo || self == .help }
+    var speaks: Bool { self == .unsure || self == .yesNo || self == .help }
+  }
+
+  /// The four items behind "None of these". What is said aloud comes first: after a
+  /// yes-or-no question that is "I'm not sure.", which a nod and a shake cannot say (they
+  /// answer yes and no, and the not-sure tile is left out); otherwise it asks for a question
+  /// that can be answered that way. "Different replies" is second, so two nods in a row do
+  /// not send the conversation to the cloud.
+  private var menuItems: [MenuItem] {
+    [yesOrNoAsked ? .unsure : .yesNo, .different, .phrases, .help]
+  }
+
+  /// True when the replies on screen answer a yes-or-no question.
+  private var yesOrNoAsked: Bool {
+    model.lastPartnerText != nil && Array(model.pendingRoles.prefix(2)) == [.yes, .no]
+      && !model.replies.isEmpty
   }
 
   /// True when "Different replies" asks Gemini first, so the button can say so: choosing it
@@ -739,6 +759,7 @@ struct ConversationView: View {
   private func runMenu(_ item: MenuItem) {
     handsFreeMenu = false
     switch item {
+    case .unsure: model.choose(Reply(text: MenuItem.notSure, role: .unsure, slot: 3))
     case .different: model.regenerate()
     case .yesNo: model.speakPhrase(MenuItem.askForYesNo)
     case .phrases: phrasePage = 0
@@ -748,7 +769,7 @@ struct ConversationView: View {
 
   private var menuBoard: some View {
     let gap: CGFloat = compact ? 10 : 16
-    let items = MenuItem.allCases
+    let items = menuItems
     return Grid(horizontalSpacing: gap, verticalSpacing: gap) {
       ForEach(0 ..< 2, id: \.self) { row in
         GridRow {
@@ -831,7 +852,12 @@ struct ConversationView: View {
     /// False for items that only change the screen. With nods and shakes they are chosen at
     /// once: nothing is said aloud, so there is nothing to take back.
     var speaks = true
+    /// Whether it is shown as about to be chosen first, with the moment to take it back.
+    /// Nil: only what is said aloud.
+    var confirms: Bool?
     let run: () -> Void
+
+    var isImmediate: Bool { !(confirms ?? speaks) }
   }
 
   /// Everything that can be selected right now, in the order it is visited or offered: what
@@ -839,8 +865,13 @@ struct ConversationView: View {
   private var scanTargets: [ScanTarget] {
     var targets: [ScanTarget] = []
     if handsFreeMenu {
-      for item in MenuItem.allCases where menuEnabled(item) {
-        targets.append(ScanTarget(id: item.id, speaks: item.speaks) { runMenu(item) })
+      for item in menuItems where menuEnabled(item) {
+        // Asking Gemini sends the conversation off the device, so it gets the moment to
+        // take it back like anything said aloud. On the iPad two stray nods opened this
+        // list and chose it (2026-11-25).
+        let toCloud = item == .different && differentGoesToCloud
+        targets.append(ScanTarget(id: item.id, speaks: item.speaks,
+                                  confirms: item.speaks || toCloud) { runMenu(item) })
       }
     } else if let page = phrasePage {
       let layout = phraseLayout(page: page)
@@ -921,10 +952,20 @@ struct ConversationView: View {
     return (yes, no)
   }
 
+  /// True when the tiles on screen answer nothing that was asked: the phrases shown before
+  /// anyone has spoken, or replies to a statement. With nods and shakes none of them is put
+  /// on offer until a shake asks for it (see `GestureSelection.Targets.waitsForNo`).
+  private var waitsForNo: Bool {
+    guard usesLadder, !handsFreeMenu, phrasePage == nil, !choosingMore, !showsFollowUp,
+          !waitingForThem else { return false }
+    return model.showsStarters || model.pendingRoles.first == .react
+  }
+
   /// Changes whenever what can be chosen, or which tiles mean yes and no, changes.
   private var scanKey: [String] {
     let direct = directAnswers
-    return scanTargets.map(\.id) + ["yes=\(direct.yes ?? "")", "no=\(direct.no ?? "")"]
+    return scanTargets.map(\.id) + ["yes=\(direct.yes ?? "")", "no=\(direct.no ?? "")",
+                                    "waits=\(waitsForNo)", "cloud=\(differentGoesToCloud)"]
       + pointableTiles.map { $0 ?? "-" }
   }
 
@@ -936,9 +977,10 @@ struct ConversationView: View {
     // out come after it.
     let replyCount = ids.prefix { !Self.isOutsideTiles($0) }.count
     model.access.setTargets(ids, replyCount: replyCount, yes: direct.yes, no: direct.no,
-                            immediate: Set(targets.filter { !$0.speaks }.map(\.id)),
+                            immediate: Set(targets.filter(\.isImmediate).map(\.id)),
                             tiles: pointableTiles,
-                            skip: showsFollowUp ? Self.followUpSkipID : nil)
+                            skip: showsFollowUp ? Self.followUpSkipID : nil,
+                            waitsForNo: waitsForNo)
   }
 
   private static func isOutsideTiles(_ id: String) -> Bool {
@@ -1033,8 +1075,10 @@ struct ConversationView: View {
       return "\(method.yesName): yes · \(method.noName): no"
     }
     guard let focus = model.access.focusID else {
-      // Nothing on offer (the user has just spoken): the first no offers the way out.
-      return "\(method == .blinks ? method.yesName : method.noName) for other choices"
+      // Nothing on offer: the first no offers the first reply, or the way out when the user
+      // has just spoken.
+      let start = method == .blinks ? method.yesName : method.noName
+      return waitsForNo ? "\(start) to choose a reply" : "\(start) for other choices"
     }
     return "\(method.yesName): \(speaks(focus) ? "say it" : "choose") · \(method.noName): next"
   }

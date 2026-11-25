@@ -24,16 +24,58 @@ final class FactRankerTests: XCTestCase {
     XCTAssertFalse(facts.contains(als.text))
   }
 
-  func testAQuestionAboutMedicineFindsTheDosingFact() {
-    // The drug's name shares no word with "medicine"; the topic has to connect them.
-    let facts = picked("How are you feeling this afternoon? Did you take your medicine?")
-    XCTAssertTrue(facts.contains(riluzole.text))
-    XCTAssertTrue(facts.contains(tired.text))
+  func testAnOpenQuestionAboutHealthFindsTheHealthFacts() {
+    // The drug's name shares no word with "feeling"; the topic has to connect them.
+    let facts = picked("How are you feeling this afternoon?")
+    XCTAssertTrue(facts.contains(tired.text) || facts.contains(riluzole.text))
     XCTAssertFalse(facts.contains(mariners.text))
+    XCTAssertFalse(facts.contains(tea.text))
+  }
+
+  func testAYesOrNoQuestionAndAChoiceGetOnlyWhatTheyName() {
+    // A fact on the same topic does not change a yes or a no; it only pinned the request to
+    // the device and turned up in the other tiles (review, 2026-11-25).
+    XCTAssertEqual(picked("Did you take your medicine?"), [])
+    XCTAssertEqual(picked("Are you in pain?"), [])
+    XCTAssertEqual(picked("Are you thirsty?"), [])
+    XCTAssertEqual(picked("Did you take your riluzole?"), [riluzole.text])
+    XCTAssertEqual(picked("Do you want tea, coffee, or water?"), [tea.text])
+    XCTAssertEqual(picked("Shall I treat you to lunch?"), [])
+    XCTAssertEqual(picked("Is Emily coming on Sunday?"), [emily.text])
   }
 
   func testADrinkQuestionFindsTheDrinkPreferenceOnly() {
     XCTAssertEqual(picked("Tea or coffee?"), [tea.text])
+  }
+
+  func testAFactStaysOutOfWhatItIsNotAbout() {
+    // Seen on 2026-11-25: "Tea is my dinner choice." and "Mariners music, please play.".
+    XCTAssertEqual(picked("What do you want for dinner?"), [])
+    XCTAssertEqual(picked("Do you want soup or a sandwich for lunch?"), [])
+    XCTAssertEqual(picked("Can you tell me what you ate today?"), [])
+    XCTAssertEqual(picked("What kind of music do you want on?"), [])
+    XCTAssertEqual(picked("Should I call Emily now or after dinner?"), [emily.text])
+    // Where it is the subject, it still comes.
+    XCTAssertEqual(picked("What would you like to drink?"), [tea.text])
+    XCTAssertEqual(picked("What do you drink in the morning?"), [tea.text])
+    XCTAssertEqual(picked("Is there a game on tonight?"), [mariners.text])
+  }
+
+  func testShortTopicWordsMatchWholeWordsAndTheirEndings() {
+    let facts = [
+      MemoryFact(text: "Likes a big breakfast.", tier: .shareable),
+      MemoryFact(text: "Plays in a jazz band.", tier: .shareable),
+      MemoryFact(text: "Has two grandchildren.", tier: .shareable),
+    ]
+    func found(_ remark: String) -> [String] {
+      FactRanker.relevant(to: remark, in: facts).map(\.text)
+    }
+    XCTAssertEqual(found("We are eating at six."), ["Likes a big breakfast."])
+    XCTAssertEqual(found("The kids are here."), ["Has two grandchildren."])
+    XCTAssertEqual(found("What song shall I put on?"), ["Plays in a jazz band."])
+    // "ill" is not in "will", "show" not in "shower".
+    XCTAssertEqual(found("I will be back soon."), [])
+    XCTAssertEqual(picked("Do you want a shower?"), [])
   }
 
   func testSmallTalkBringsNothing() {

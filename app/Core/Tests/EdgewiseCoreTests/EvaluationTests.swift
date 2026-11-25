@@ -170,17 +170,36 @@ final class EvaluationBankTests: XCTestCase {
   }
 
   func testIdsAreUnique() {
-    let ids = EvaluationBank.items.map(\.id) + EvaluationBank.memoryProbes.map(\.id)
+    let ids = EvaluationBank.items.map(\.id) + EvaluationBank.heldOut.map(\.id)
+      + EvaluationBank.memoryProbes.map(\.id)
     XCTAssertEqual(Set(ids).count, ids.count)
+  }
+
+  func testTheHeldOutQuestionsAreNotInTheTuningBank() {
+    let tuned = Set(EvaluationBank.items.map { $0.remark.lowercased() })
+    for item in EvaluationBank.heldOut {
+      XCTAssertFalse(tuned.contains(item.remark.lowercased()), item.remark)
+    }
+    // How the classifier reads sentences it was not written against. Printed, and held to a
+    // floor only: no rule is to be added for one of these.
+    let wrong = EvaluationBank.heldOut.filter { RemarkKind.classify($0.remark) != $0.kind }
+    for item in wrong {
+      print("[held-out] read as \(RemarkKind.classify(item.remark).rawValue), meant "
+        + "\(item.kind.rawValue): \(item.remark)")
+    }
+    print("[held-out] kind right for \(EvaluationBank.heldOut.count - wrong.count) of "
+      + "\(EvaluationBank.heldOut.count)")
+    XCTAssertLessThanOrEqual(wrong.count, EvaluationBank.heldOut.count / 5)
   }
 
   func testEveryGroupIsCovered() {
     let groups = Set(EvaluationBank.items.map(\.group))
     XCTAssertEqual(groups, ["yesNo", "choice", "open", "statement", "early", "fourOfOne",
                             "different", "hint"])
-    // Health questions bring a device-only fact, so the cloud is asked without it.
-    for remark in ["Did you take your medicine?", "Are you in pain?",
-                   "Did you sleep well last night?"] {
+    // Open questions about health bring a device-only fact, so the cloud is asked without
+    // it. (A yes-or-no question brings only a fact it names: see `FactRanker.relevant`.)
+    for remark in ["How are you feeling today?", "Where does it hurt?",
+                   "Did you take your riluzole?"] {
       XCTAssertTrue(FactRanker.relevant(to: remark, in: EvaluationBank.profile)
         .contains { $0.tier == .deviceOnly }, remark)
     }
@@ -320,6 +339,54 @@ final class LoggedDraftAuditTests: XCTestCase {
     for line in EvaluationComparison.lines(verdict) { print("[compare] \(line)") }
   }
 
+  /// Prints the tiles the app would show today for every draft in one evaluation log
+  /// (EVAL_SHOWN), so a change to the checks can be read against real model text before the
+  /// device is asked again: `EVAL_SHOWN=log swift test --filter testShownTiles`.
+  func testShownTiles() throws {
+    guard let path = ProcessInfo.processInfo.environment["EVAL_SHOWN"] else {
+      throw XCTSkip("Set EVAL_SHOWN to an evaluation log.")
+    }
+    let text = try String(contentsOfFile: path, encoding: .utf8)
+    var current: (item: EvaluationBank.Item, run: String)?
+    var avoid: [String] = []
+    for line in text.components(separatedBy: .newlines) {
+      if let range = line.range(of: "[Eval] item ") {
+        let parts = line[range.upperBound...].split(separator: " ")
+        current = parts.first.flatMap { EvaluationBank.item(id: String($0)) }
+          .map { ($0, parts.last.map(String.init) ?? "") }
+        avoid = []
+      } else if let range = line.range(of: "[Eval] avoid: ") {
+        avoid = line[range.upperBound...].components(separatedBy: " | ")
+      } else if let range = line.range(of: "[Eval] raw: "), let (item, run) = current {
+        let raw = String(line[range.upperBound...]).replacingOccurrences(of: " ⏎ ", with: "\n")
+        var roles = item.kind.roles
+        var hint: String?
+        if case let .hint(words) = item.mode {
+          hint = words
+          roles = Array(repeating: .hinted, count: 4)
+        }
+        if case let .direction(chosen) = item.mode {
+          roles = Array(repeating: chosen.role, count: 4)
+        }
+        let facts = FactRanker.relevant(to: [item.remark, hint ?? ""].joined(separator: " "),
+                                        in: EvaluationBank.profile)
+        let context = hint == nil
+          ? ReplyCheck.context(history: item.before, pendingPartner: item.remark, facts: facts)
+          : nil
+        let parsed = ReplyParser.parse(raw, roles: roles, echoOf: item.remark, excluding: avoid,
+                                       context: context, complete: true)
+        let shown = hint.map { HintExpansion.built(on: $0, from: parsed, complete: true) }
+          ?? ReplyParser.filling(parsed, roles: roles)
+        let tiles = (0 ..< 4).map { slot in
+          shown.first { $0.slot == slot }?.text ?? (slot < shown.count && shown[slot].slot == nil
+            ? shown[slot].text : "—")
+        }
+        print("[shown] \(item.id) \(run) | \(item.remark) | \(tiles.joined(separator: " | "))")
+        current = nil
+      }
+    }
+  }
+
   /// Self-test logs: each remark follows "[SelfTest] THEM:", the model text "[ReplyEngine]
   /// raw:", and earlier lines of the script are the history.
   private func selfTestDrafts(in path: String, run: Int) throws -> [EvaluationRecord] {
@@ -376,7 +443,7 @@ final class LoggedDraftAuditTests: XCTestCase {
     for line in text.components(separatedBy: .newlines) {
       if let range = line.range(of: "[Eval] item ") {
         let parts = line[range.upperBound...].split(separator: " ")
-        current = EvaluationBank.items.first { $0.id == parts.first.map(String.init) }
+        current = parts.first.flatMap { EvaluationBank.item(id: String($0)) }
           .map { ($0, Int(parts.last ?? "") ?? 0) }
         avoid = []
       } else if let range = line.range(of: "[Eval] avoid: ") {

@@ -16,8 +16,9 @@ import Foundation
 ///   the next. The replies come first, then the other items (the way out, "None of these"),
 ///   then the first again. This is two-signal partner-assisted scanning, with the app as the
 ///   partner who reads out the choices.
-/// - **No replies on screen** (the user has just spoken): nothing is offered, so a yes does
-///   nothing. A no offers the first item.
+/// - **No replies on screen** (the user has just spoken), **or replies to something that asks
+///   for no answer** (a statement, the phrases shown before anyone has spoken): nothing is
+///   offered, so a yes does nothing. A no offers the first item.
 ///
 /// A yes never says the reply that answers no: outside a yes-or-no question answered directly
 /// (where the no signal says it) that reply is never offered.
@@ -45,9 +46,15 @@ public struct GestureSelection: Sendable {
     /// offer (the question back, offered after a yes-or-no question was answered). It is
     /// never offered itself.
     public var skip: String?
+    /// True when nothing is put on offer until a no asks for it. A nod is how people take in
+    /// a statement ("Emily is coming on Sunday."), and it is made out of habit in front of a
+    /// screen nobody is talking to; with a reply already on offer that nod would say it. On
+    /// the iPad the idle app said "Hi, how are you?" to an empty room this way (2026-11-25).
+    public var waitsForNo: Bool
 
     public init(ids: [String] = [], replyCount: Int = 0, yes: String? = nil, no: String? = nil,
-                immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil) {
+                immediate: Set<String> = [], tiles: [String?] = [], skip: String? = nil,
+                waitsForNo: Bool = false) {
       self.ids = ids
       self.replyCount = replyCount
       self.yes = yes
@@ -55,6 +62,7 @@ public struct GestureSelection: Sendable {
       self.immediate = immediate
       self.tiles = tiles
       self.skip = skip
+      self.waitsForNo = waitsForNo
     }
   }
 
@@ -117,7 +125,8 @@ public struct GestureSelection: Sendable {
     rejectedNo = false
     // With no replies on screen nothing is offered, so a nod made out of habit after
     // speaking does nothing.
-    offered = (answersDirectly || targets.replyCount == 0) ? nil : order.first
+    offered = (answersDirectly || targets.replyCount == 0 || targets.waitsForNo) ? nil
+      : order.first
     ignoreUntil = time + settleTime
   }
 

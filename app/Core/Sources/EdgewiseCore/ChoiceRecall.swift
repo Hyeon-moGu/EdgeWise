@@ -49,18 +49,51 @@ public enum ChoiceRecall {
 
   /// The earlier reply that best fits this remark, or nil. The remark must be of the same
   /// kind (a yes/no answer is never offered for an open question).
+  ///
+  /// A yes or a no to a yes-or-no question is never brought back. The answer to "Did you
+  /// take your medicine?" is today's answer, and the yes and no tiles are there at once
+  /// anyway; brought back, "Yes, I took it after lunch." sat in the yes place under "Did you
+  /// take your medicine this morning?", where a nod would have said it (seen on the iPad,
+  /// 2026-11-25).
+  ///
+  /// What comes back is put in front of the user as their own words, first in line for a
+  /// nod, so it has to be a habit and it has to fit:
+  /// - A reply picked from a tile comes back once it was picked twice. One pick can be a
+  ///   slip, and on the iPad a slip came back for days ("Yes, I want more tea." under "What
+  ///   would you like to watch tonight?"). A sentence the user typed comes back at once:
+  ///   typing is deliberate.
+  /// - Never for a statement: "Emily is not coming on Sunday." is close in words to "Emily
+  ///   is coming over on Sunday." and "I am happy about it." answers only one of them.
+  /// - Both remarks say "not" or neither does, and neither is about something the other
+  ///   does not mention: "watch tonight" and "eat tonight" share most words and no answer.
+  /// - A reply that opens with yes or no was written for a yes-or-no question and is not
+  ///   brought back under another kind.
   public static func recall(for remark: String, in choices: [PastChoice]) -> PastChoice? {
     let kind = RemarkKind.classify(remark)
-    return choices
-      .filter { RemarkKind.classify($0.remark) == kind }
-      .map { (choice: $0, similarity: similarity(remark, $0.remark)) }
-      .filter { $0.similarity >= threshold }
-      .max { left, right in
-        // Closest first, then most used, then most recent.
-        (left.similarity, Double(left.choice.count), left.choice.lastUsed.timeIntervalSince1970)
-          < (right.similarity, Double(right.choice.count), right.choice.lastUsed.timeIntervalSince1970)
-      }?
-      .choice
+    guard kind != .statement else { return nil }
+    let negated = isNegated(remark)
+    var best: (choice: PastChoice, similarity: Double)?
+    for choice in choices {
+      guard RemarkKind.classify(choice.remark) == kind,
+            !isYesOrNoAnswer(slot: choice.slot, to: choice.remark),
+            choice.slot == nil || choice.count >= 2 else { continue }
+      if kind != .yesNo, ReplyCheck.withoutYesOrNo(choice.reply) != choice.reply { continue }
+      guard isNegated(choice.remark) == negated, sameSubject(choice.remark, remark) else {
+        continue
+      }
+      let score = similarity(remark, choice.remark)
+      guard score >= threshold else { continue }
+      // Closest first, then most used, then most recent.
+      if let current = best {
+        let better = (score, Double(choice.count), choice.lastUsed.timeIntervalSince1970)
+          > (current.similarity, Double(current.choice.count),
+             current.choice.lastUsed.timeIntervalSince1970)
+        if better { best = (choice, score) }
+      } else {
+        best = (choice, score)
+      }
+    }
+    return best?.choice
   }
 
   /// The list after noting that `reply` was given to `remark`. The same reply to a similar
@@ -71,6 +104,8 @@ public enum ChoiceRecall {
     let trimmedRemark = remark.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedRemark.isEmpty, !trimmedReply.isEmpty else { return choices }
+    // Never brought back (see `recall`), so not kept either.
+    guard !isYesOrNoAnswer(slot: slot, to: trimmedRemark) else { return choices }
 
     var result = choices
     let replyKey = ReplyParser.normalized(trimmedReply)
@@ -90,6 +125,12 @@ public enum ChoiceRecall {
       result.removeFirst(result.count - limit)
     }
     return result
+  }
+
+  /// True for a reply picked from the yes or the no tile of a yes-or-no question.
+  static func isYesOrNoAnswer(slot: Int?, to remark: String) -> Bool {
+    guard let slot, slot < 2 else { return false }
+    return RemarkKind.classify(remark) == .yesNo
   }
 
   /// Puts the recalled reply in its slot among the model's replies (see `tile(for:)` for
@@ -121,6 +162,24 @@ public enum ChoiceRecall {
   }
 
   // MARK: - Words
+
+  private static func isNegated(_ text: String) -> Bool {
+    let words = text.lowercased().replacingOccurrences(of: "’", with: "'")
+      .components(separatedBy: CharacterSet.alphanumerics
+        .union(CharacterSet(charactersIn: "'")).inverted)
+    return words.contains { ["not", "never", "no"].contains($0) || $0.hasSuffix("n't") }
+  }
+
+  /// True when the words that carry each remark's subject are all found in the other one,
+  /// whichever is longer: "Tea or coffee?" and "Do you want tea or coffee this morning?".
+  private static func sameSubject(_ first: String, _ second: String) -> Bool {
+    func subject(_ text: String) -> Set<String> {
+      Set(weights(text).filter { $0.value >= 1 }.keys)
+    }
+    let a = subject(first)
+    let b = subject(second)
+    return a.isSubset(of: b) || b.isSubset(of: a)
+  }
 
   private static func weights(_ text: String) -> [String: Double] {
     var result: [String: Double] = [:]

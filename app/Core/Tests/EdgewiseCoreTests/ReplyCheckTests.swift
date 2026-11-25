@@ -138,7 +138,7 @@ final class ReplyCheckTests: XCTestCase {
     let text = "1. Yes, I did.\n2. No, not yet.\n3. I want to know more.\n4. I'm not sure."
     let filled = ReplyParser.filling(ReplyParser.parse(text, roles: yesNo, complete: true),
                                      roles: yesNo)
-    XCTAssertEqual(filled.map(\.text), ["Yes, I did.", "No, not yet.", "Can you tell me more?",
+    XCTAssertEqual(filled.map(\.text), ["Yes, I did.", "No, not yet.", "Why do you ask?",
                                         "I'm not sure."])
   }
 
@@ -164,8 +164,88 @@ final class ReplyCheckTests: XCTestCase {
       + "\n4. I will check later."
     let filled = ReplyParser.filling(ReplyParser.parse(text, roles: yesNo, echoOf: remark,
                                                        complete: true), roles: yesNo)
+    // "I will check later." has the user go and check; the plain stand-in takes its place.
     XCTAssertEqual(filled.map(\.text), ["Yes, I took my medicine.", "No, I did not take it.",
-                                        "Can you tell me more?", "I will check later."])
+                                        "Why do you ask?", "I'm not sure."])
+  }
+
+  // MARK: - Seen in the 360 drafts of 2026-11-25
+
+  func testTheUserIsNotAskedWhatTheyDid() {
+    let medicine = "Did you take your medicine?"
+    XCTAssertNil(check("Did I forget again?", .ask, remark: medicine, context: []))
+    XCTAssertNil(check("Did I sleep well last night?", .ask,
+                       remark: "Did you sleep well last night?", context: []))
+    XCTAssertNil(check("Why am I so tired now?", .ask, remark: "I'm so tired today.",
+                       context: []))
+    // What the other person can answer stays.
+    XCTAssertEqual(check("Did I miss lunch?", .ask, remark: "It's two o'clock.", context: []),
+                   "Did I miss lunch?")
+    XCTAssertEqual(check("Am I late for dinner?", .ask, context: []), "Am I late for dinner?")
+    XCTAssertEqual(check("Did you sleep well too?", .ask,
+                         remark: "Did you sleep well last night?", context: []),
+                   "Did you sleep well too?")
+  }
+
+  func testTheNotSureTileDoesNotSendTheUserToCheck() {
+    XCTAssertNil(check("I am unsure, I will check later.", .unsure, remark: "Are you scared?"))
+    XCTAssertNil(check("I'll check later.", .unsure, remark: "You okay"))
+    XCTAssertEqual(check("I am not sure yet.", .unsure), "I am not sure yet.")
+    XCTAssertEqual(check("Maybe later.", .unsure), "Maybe later.")
+  }
+
+  func testAnOfferIsAcceptedOrDeclinedNotDoneByTheUser() {
+    let window = "Should I open the window a little?"
+    XCTAssertEqual(check("Yes, I will open it.", .yes, remark: window), "Yes, please.")
+    XCTAssertEqual(check("No, I will not open it.", .no, remark: window), "No, thank you.")
+    XCTAssertEqual(check("No, I won't open it.", .no, remark: window), "No, thank you.")
+    XCTAssertEqual(check("Yes, I'll call her.", .yes,
+                         remark: "Do you want me to call the nurse?"), "Yes, please.")
+    XCTAssertEqual(check("Yes, I want to stay.", .yes,
+                         remark: "Do you want me to stay a bit longer?"), "Yes, please.")
+    XCTAssertEqual(check("Yes, I want you to stay.", .yes,
+                         remark: "Do you want me to stay a bit longer?"),
+                   "Yes, I want you to stay.")
+    // A reply that already speaks from the user's side is kept as written.
+    XCTAssertEqual(check("Yes, I want the window open.", .yes, remark: window),
+                   "Yes, I want the window open.")
+    XCTAssertEqual(check("No, keep it closed.", .no, remark: window), "No, keep it closed.")
+    // Nothing is offered: the user really is the one who would come.
+    XCTAssertEqual(check("Yes, I will come.", .yes,
+                         remark: "Do you want to come to dinner with us on Friday?"),
+                   "Yes, I will come.")
+    // "What should I do?" offers nothing.
+    XCTAssertEqual(check("Yes, I will do it.", .yes, remark: "What should I do?"),
+                   "Yes, I will do it.")
+  }
+
+  func testAChoiceBetweenOffersAsksForOne() {
+    let call = "Should I call Emily now or after dinner?"
+    XCTAssertEqual(check("I should call Emily now.", .first, remark: call),
+                   "Call Emily now, please.")
+    XCTAssertEqual(check("I will call her after dinner.", .second, remark: call),
+                   "Call her after dinner, please.")
+    XCTAssertEqual(check("I'll call her now.", .first, remark: call), "Call her now, please.")
+    XCTAssertEqual(check("After dinner is better.", .second, remark: call),
+                   "After dinner is better.")
+    // Not an offer: the user's own choice is kept.
+    XCTAssertEqual(check("I will watch a movie.", .first,
+                         remark: "Do you want to watch a movie or go for a walk?"),
+                   "I will watch a movie.")
+  }
+
+  func testARefusalCutOffAfterWantIsFinished() {
+    XCTAssertEqual(check("No, I do not want.", .no,
+                         remark: "Do you want to come to dinner with us on Friday?"),
+                   "No, I do not want to.")
+    XCTAssertEqual(check("No, I don't want.", .no,
+                         remark: "Do you want to talk about the funeral?"),
+                   "No, I don't want to.")
+    // "to" would be the wrong word after "Do you want some water?".
+    XCTAssertEqual(check("No, I do not want.", .no, remark: "Do you want some water?"),
+                   "No, I do not want.")
+    XCTAssertEqual(check("No, I do not want water.", .no, remark: "Do you want to drink?"),
+                   "No, I do not want water.")
   }
 
   func testAmIQuestionsTheOtherPersonCanAnswerStay() {

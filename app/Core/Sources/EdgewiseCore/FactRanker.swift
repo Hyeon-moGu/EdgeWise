@@ -37,12 +37,22 @@ public enum FactRanker {
     .sorted { ($0.strength, -$0.distance) > ($1.strength, -$1.distance) }
   }
 
-  /// The facts to put in the prompt: every word match, at most two topic-only matches.
+  /// The facts to put in the prompt: every word match and, for an open question or a
+  /// statement, at most two topic-only matches.
+  ///
+  /// A yes-or-no question and a choice get word matches only. Their answers are a yes, a no
+  /// or one of the options, which a fact on the same topic does not change: with "Takes
+  /// riluzole twice a day." in the request the model still wrote "Yes, I took it." to "Did
+  /// you take your medicine?". What the fact did do was pin the request to the device, mark
+  /// what was said as private, and turn up in the other tiles ("I want tea instead." under
+  /// a choice between a game and lunch).
   public static func relevant(to remark: String, in facts: [MemoryFact],
                               limit: Int = 4) -> [MemoryFact] {
     let all = scores(for: remark, in: facts)
     let strong = all.filter { $0.strength == 2 }
-    let topical = all.filter { $0.strength == 1 }.prefix(2)
+    let kind = RemarkKind.classify(remark)
+    let topical = kind == .yesNo || kind == .choice ? []
+      : Array(all.filter { $0.strength == 1 }.prefix(2))
     return Array((strong + topical).prefix(limit)).map(\.fact)
   }
 
@@ -93,8 +103,13 @@ public enum FactRanker {
 
   // MARK: - Topics
 
+  /// Kept narrow. With one topic for all food and drink and one for all pastimes, "Prefers
+  /// tea over coffee." went with "What do you want for dinner?" and the model answered "Tea
+  /// is my dinner choice."; "Loves the Seattle Mariners" went with "What kind of music do
+  /// you want on?" and it answered "Mariners music, please play." (47 tiles in the 360
+  /// drafts of 2026-11-25 used a fact that way).
   enum Topic: Hashable {
-    case health, family, food, leisure, work
+    case health, family, drink, meal, sport, screen, music, reading, outdoors, work
   }
 
   /// Everyday topics a remark or a fact touches, from a small word list.
@@ -125,26 +140,44 @@ public enum FactRanker {
                               options: [.regularExpression, .caseInsensitive])
   }
 
-  /// Short entries must match the whole word ("ill" must not match "will"); longer ones match
-  /// as a prefix ("medic" covers medicine and medication).
+  /// Entries of five letters or more match as the start of a word ("medic" covers medicine
+  /// and medication). Shorter ones match the word itself and its plain endings only ("eat",
+  /// "eats", "eating"; "game", "games"), so "show" is not in "shower", "band" not in
+  /// "bandage" and "ill" not in "will" or "illness".
   private static func matches(_ word: String, _ entry: String) -> Bool {
-    entry.count <= 3 ? word == entry : word.hasPrefix(entry)
+    guard entry.count <= 4 else { return word.hasPrefix(entry) }
+    guard word.hasPrefix(entry) || (entry.hasSuffix("e") && word.hasPrefix(entry.dropLast()))
+    else { return false }
+    if endings.contains(String(word.dropFirst(entry.count))) { return true }
+    // "hike" -> "hiking", "dose" -> "dosed".
+    return entry.hasSuffix("e")
+      && ["ed", "ing"].contains(String(word.dropFirst(entry.count - 1)))
   }
+
+  private static let endings: Set<String> = ["", "s", "es", "ed", "ing", "ings", "ful"]
 
   private static let dosing = ["a day", "daily", "every morning", "every night", "per day"]
 
   private static let topicWords: [(Topic, [String])] = [
-    (.health, ["medic", "pill", "dose", "tablet", "drug", "prescri", "pain", "hurt", "ache",
-               "sick", "ill", "nurse", "doctor", "hospital", "clinic", "therap", "diagnos",
+    (.health, ["medic", "pill", "dose", "dosage", "tablet", "drug", "prescri", "pain",
+               "painkill", "hurt", "ache", "sick", "sickness", "ill", "illness", "nurse",
+               "doctor", "hospital", "clinic", "therap", "diagnos",
                "symptom", "tired", "fatigue", "sleep", "slept", "breath", "swallow", "feel",
-               "health", "treat", "surger", "appoint", "wheelchair", "insurance"]),
+               // Not "treat": "Shall I treat you to lunch?" brought the ALS diagnosis.
+               "health", "treatment", "surger", "appoint", "wheelchair", "insurance"]),
     (.family, ["daughter", "son", "wife", "husband", "mother", "mom", "father", "dad",
                "brother", "sister", "kid", "child", "grand", "famil", "niece", "nephew",
                "cousin"]),
-    (.food, ["tea", "coffee", "lunch", "dinner", "breakfast", "eat", "ate", "drink", "hungr",
-             "thirst", "food", "meal", "soup", "cook", "snack", "restaur"]),
-    (.leisure, ["game", "team", "watch", "play", "movie", "music", "read", "book", "sport",
-                "show", "season", "garden", "walk"]),
+    (.drink, ["tea", "coffee", "drink", "drank", "thirst", "water", "juice", "milk", "soda",
+              "beer", "wine"]),
+    (.meal, ["lunch", "dinner", "breakfast", "eat", "eaten", "ate", "hungr", "food", "meal", "soup",
+             "cook", "snack", "restaur", "sandwich"]),
+    (.sport, ["game", "team", "sport", "season", "baseball", "football", "basketball",
+              "soccer", "score", "inning"]),
+    (.screen, ["watch", "movie", "show", "film", "series", "episode", "channel"]),
+    (.music, ["music", "song", "sing", "band", "radio", "concert", "album"]),
+    (.reading, ["read", "book", "novel", "newspaper", "magazine"]),
+    (.outdoors, ["garden", "walk", "park", "outside", "hike"]),
     (.work, ["teach", "taught", "work", "job", "retir", "school", "career", "student",
              "office"]),
   ]

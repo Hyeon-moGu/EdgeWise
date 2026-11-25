@@ -9,9 +9,7 @@ final class ChoiceStore: ObservableObject {
   private let fileURL: URL
 
   init() {
-    let directory = FileManager.default.urls(for: .applicationSupportDirectory,
-                                             in: .userDomainMask)[0]
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = LocalFiles.directory
     fileURL = directory.appendingPathComponent("choices.json")
     if let data = try? Data(contentsOf: fileURL),
        let saved = try? JSONDecoder().decode([PastChoice].self, from: data) {

@@ -49,9 +49,80 @@ final class ChoiceRecallTests: XCTestCase {
   // MARK: - Recall
 
   func testAnEarlierAnswerComesBackForASimilarQuestion() {
-    let choices = [choice("Did you take your medicine?", "Yes, after lunch.", slot: 0)]
-    let recalled = ChoiceRecall.recall(for: "Have you taken your medicine today?", in: choices)
-    XCTAssertEqual(recalled?.reply, "Yes, after lunch.")
+    let choices = [choice("What do you want for dinner?", "Pasta, please.", slot: 0, count: 2)]
+    let recalled = ChoiceRecall.recall(for: "What would you like for dinner?", in: choices)
+    XCTAssertEqual(recalled?.reply, "Pasta, please.")
+  }
+
+  func testATilePickedOnceIsNotAHabitYet() {
+    // Seen on the iPad: one slip of a pick came back as "Last time" for days.
+    var stored = ChoiceRecall.recording([], remark: "What do you want for dinner?",
+                                        reply: "Soup, please.", slot: 1, now: now)
+    XCTAssertNil(ChoiceRecall.recall(for: "What do you want for dinner?", in: stored))
+    stored = ChoiceRecall.recording(stored, remark: "What would you like for dinner?",
+                                    reply: "Soup, please.", slot: 0, now: now)
+    XCTAssertEqual(ChoiceRecall.recall(for: "What do you want for dinner?", in: stored)?.reply,
+                   "Soup, please.")
+    // A sentence the user typed is deliberate, and comes back after one use.
+    let typed = ChoiceRecall.recording([], remark: "What do you want for dinner?",
+                                       reply: "The usual, with extra rice.", slot: nil, now: now)
+    XCTAssertEqual(ChoiceRecall.recall(for: "What do you want for dinner?", in: typed)?.reply,
+                   "The usual, with extra rice.")
+  }
+
+  func testWhatComesBackHasToFitTheRemark() {
+    func habit(_ remark: String, _ reply: String, slot: Int? = 0) -> [PastChoice] {
+      [PastChoice(remark: remark, reply: reply, slot: slot, count: 3, lastUsed: now)]
+    }
+    // A statement is never answered from the past (found in review, 2026-11-25).
+    XCTAssertNil(ChoiceRecall.recall(for: "Emily is not coming on Sunday.",
+                                     in: habit("Emily is coming over on Sunday.",
+                                               "I am happy about it.", slot: 1)))
+    XCTAssertNil(ChoiceRecall.recall(for: "Emily is coming over on Sunday.",
+                                     in: habit("Emily is coming over on Sunday.",
+                                               "I am happy about it.", slot: 1)))
+    // Most words shared, another subject.
+    XCTAssertNil(ChoiceRecall.recall(for: "What would you like to eat tonight?",
+                                     in: habit("What would you like to watch tonight?",
+                                               "The Mariners game.")))
+    // "not" on one side only.
+    XCTAssertNil(ChoiceRecall.recall(for: "What do you not want for dinner?",
+                                     in: habit("What do you want for dinner?", "Pasta, please.")))
+    // A yes written for another kind of question (stored by a slip on the iPad).
+    XCTAssertNil(ChoiceRecall.recall(for: "What would you like to watch tonight?",
+                                     in: habit("What would you like to watch tonight?",
+                                               "Yes, I want more tea.", slot: 1)))
+    // The same question in other words still brings the habit back.
+    XCTAssertEqual(ChoiceRecall.recall(for: "Do you want tea or coffee this morning?",
+                                       in: habit("Tea or coffee?", "Tea, please."))?.reply,
+                   "Tea, please.")
+    XCTAssertEqual(ChoiceRecall.recall(for: "What would you like for dinner?",
+                                       in: habit("What do you want for dinner?", "Pasta, please."))?
+                     .reply, "Pasta, please.")
+  }
+
+  func testAYesOrANoToAYesOrNoQuestionIsNotBroughtBack() {
+    // Seen on the iPad: "Yes, I took it after lunch." in the yes place under "Did you take
+    // your medicine this morning?".
+    let stored = [choice("Did you take your medicine?", "Yes, I took it after lunch.", slot: 0),
+                  choice("Should I open the window a little?", "No, keep it closed.", slot: 1)]
+    XCTAssertNil(ChoiceRecall.recall(for: "Did you take your medicine this morning?", in: stored))
+    XCTAssertNil(ChoiceRecall.recall(for: "Should I open the window?", in: stored))
+    // And it is not kept when it is picked.
+    let after = ChoiceRecall.recording([], remark: "Did you sleep well last night?",
+                                       reply: "Yes, I slept well.", slot: 0)
+    XCTAssertTrue(after.isEmpty)
+    // What the user typed to such a question is their own sentence and still comes back,
+    // and so does the option picked from a choice.
+    let typed = ChoiceRecall.recording([], remark: "Did you take your medicine?",
+                                       reply: "Half of it, the rest tonight.", slot: nil)
+    XCTAssertEqual(ChoiceRecall.recall(for: "Did you take your medicine today?", in: typed)?.reply,
+                   "Half of it, the rest tonight.")
+    var option = ChoiceRecall.recording([], remark: "Tea or coffee?", reply: "Tea, please.",
+                                        slot: 0)
+    option = ChoiceRecall.recording(option, remark: "Tea or coffee?", reply: "Tea, please.",
+                                    slot: 0)
+    XCTAssertEqual(ChoiceRecall.recall(for: "Tea or coffee?", in: option)?.reply, "Tea, please.")
   }
 
   func testNothingComesBackForAnUnrelatedRemark() {
@@ -85,10 +156,10 @@ final class ChoiceRecallTests: XCTestCase {
   // MARK: - Recording
 
   func testTheSameReplyToASimilarRemarkIsCountedNotStoredTwice() {
-    var choices = ChoiceRecall.recording([], remark: "Did you take your medicine?",
-                                         reply: "Yes, after lunch.", slot: 0, now: now)
-    choices = ChoiceRecall.recording(choices, remark: "Have you taken your medicine today?",
-                                     reply: "yes, after lunch", slot: 0, now: now)
+    var choices = ChoiceRecall.recording([], remark: "What do you want for dinner?",
+                                         reply: "Pasta, please.", slot: 0, now: now)
+    choices = ChoiceRecall.recording(choices, remark: "What would you like for dinner?",
+                                     reply: "pasta, please", slot: 0, now: now)
     XCTAssertEqual(choices.count, 1)
     XCTAssertEqual(choices.first?.count, 2)
   }

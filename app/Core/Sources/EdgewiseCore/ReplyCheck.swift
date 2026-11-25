@@ -5,10 +5,12 @@ import Foundation
 /// A tile can be spoken by a nod, so the YES and NO tiles must hold what their label says,
 /// and a slot is worth more than a line that repeats another one. The checks keep a line or
 /// drop it: a dropped line leaves its slot to the plain stand-in from
-/// `ReplyParser.standIn(for:)`. The one change made to wording is a yes or a no in front of
-/// an answer to an open question or a choice, which answers nothing there (see
-/// `withoutYesOrNo`). When a rule is unsure it keeps the line, since a guard that drops a
-/// good reply leaves the user less to say.
+/// `ReplyParser.standIn(for:)`. Wording is changed in three narrow cases only, each seen
+/// again and again in device logs: a yes or a no in front of an answer to an open question
+/// or a choice (`withoutYesOrNo`), an offer answered as if the user would do it themselves
+/// (`acceptingOffer`), and a refusal cut off after "want" (`finishingWant`). When a rule is
+/// unsure it keeps the line, since a guard that drops a good reply leaves the user less to
+/// say.
 ///
 /// Each check looks only at the line, the remark, the context and the lines before it, so it
 /// gives the same answer while the reply is streaming and once it is complete: a tile never
@@ -46,11 +48,14 @@ public enum ReplyCheck {
       // if I open the window?", where no is the polite yes.
       let saysNo = ["no", "nope", "nah"].contains(first) && !agreeingNo.contains(second)
       if saysNo, !asksMind(remark) { return nil }
+      if doesOfferedAction(all, remark: remark) { return "Yes, please." }
     case .no:
       // A shake speaks the NO tile: "Yes, I would love to come." must never be there. To "Do
       // you mind if I open the window?" the refusal is "Yes, I do mind."; the plain "No." in
       // its place would let them open it.
       if ["yes", "yeah", "yep", "yup"].contains(first), !asksMind(remark) { return nil }
+      if doesOfferedAction(all, remark: remark) { return "No, thank you." }
+      return finishingWant(text, all, remark: remark)
     case .ask:
       // "I want to know more." under the ASK label is a statement. Speech-like questions
       // without the mark ("What time is it") still count.
@@ -62,6 +67,14 @@ public enum ReplyCheck {
       // are you feeling this afternoon? Did you take your medicine?" the third line was "Am I
       // tired?". "Am I late for dinner?" asks something the other person can answer.
       if first == "am", second == "i", ownStates.contains(third) { return nil }
+      // The same for what the user did or was: "Did I forget again?" and "Did I sleep well
+      // last night?" under "Did you take your medicine?" and "Did you sleep well last
+      // night?" (19 tiles in the 360 drafts of 2026-11-25), "Why am I so tired now?". "Did I
+      // miss lunch?" is something the other person knows.
+      if ["did", "was", "have", "had"].contains(first), second == "i", third != "miss" {
+        return nil
+      }
+      if questionWords.contains(first), second == "am", third == "i" { return nil }
       // A medical question out of nowhere. Measured: "How is the medicine working?" under
       // "What do you want for dinner?", from a history line four remarks earlier. It is
       // kept when the remark, the exchange before it or a fact sent with the request touches
@@ -71,8 +84,16 @@ public enum ReplyCheck {
          !touchesHealth(([remark ?? ""] + context).joined(separator: " ")) {
         return nil
       }
-    case .answer, .first, .second:
+    case .unsure:
+      // "I am unsure, I will check later." to "Are you scared?": in 29 of the 100 yes-or-no
+      // drafts of 2026-11-25 the model had the user go and check. The plain stand-in says
+      // what the slot is for.
+      if all.contains("check") { return nil }
+    case .answer:
       return withoutYesOrNo(text)
+    case .first, .second:
+      let answer = withoutYesOrNo(text)
+      return askingForOfferedAction(answer, remark: remark) ?? answer
     default:
       break
     }
@@ -92,6 +113,90 @@ public enum ReplyCheck {
     guard rest.split(separator: " ").count >= 2 else { return text }
     return rest.prefix(1).uppercased() + rest.dropFirst()
   }
+
+  // MARK: - Offers
+
+  /// The verb of what the other person offers to do: "open" in "Should I open the window a
+  /// little?", "call" in "Do you want me to call the nurse?". Nil when nothing is offered.
+  static func offeredAction(in remark: String?) -> String? {
+    guard let remark else { return nil }
+    let all = words(RemarkKind.focus(of: remark))
+    for index in all.indices {
+      let rest = Array(all[index...])
+      if rest.count >= 3, ["should", "shall", "can", "could", "may"].contains(rest[0]),
+         rest[1] == "i", index == 0 || !["what", "how", "where", "when", "who", "why"]
+         .contains(all[index - 1]) {
+        return rest[2]
+      }
+      if rest.count >= 4, ["want", "like", "need"].contains(rest[0]), rest[1] == "me",
+         rest[2] == "to" {
+        return rest[3]
+      }
+    }
+    return nil
+  }
+
+  /// True when the reply has the user do what the other person offered: "Yes, I will open
+  /// it." and "No, I will not open it." to "Should I open the window a little?" (every one
+  /// of ten drafts on 2026-11-25, and once in a live session). The user is being asked, not
+  /// doing it, so the yes is "Yes, please." and the no is "No, thank you."
+  private static func doesOfferedAction(_ all: [String], remark: String?) -> Bool {
+    guard let verb = offeredAction(in: remark) else { return false }
+    for index in all.indices where all[index] == "i" || all[index] == "i'll" {
+      var next = index + 1
+      if all[index] == "i" {
+        guard next < all.count else { continue }
+        if ownModals.contains(all[next]) {
+          next += 1
+        } else if ["want", "need"].contains(all[next]), next + 1 < all.count,
+                  all[next + 1] == "to" {
+          // "Yes, I want to stay." to "Do you want me to stay a bit longer?".
+          next += 2
+        } else {
+          continue
+        }
+      }
+      if next < all.count, all[next] == "not" { next += 1 }
+      if next < all.count, all[next] == verb { return true }
+    }
+    return false
+  }
+
+  /// "I should call Emily now." to "Should I call Emily now or after dinner?" asks for it
+  /// instead: "Call Emily now, please." Only a sentence that opens that way is turned
+  /// round; nil for anything else.
+  private static func askingForOfferedAction(_ text: String, remark: String?) -> String? {
+    guard let verb = offeredAction(in: remark) else { return nil }
+    let escaped = NSRegularExpression.escapedPattern(for: verb)
+    let opener = "^\\s*(?i:i(?:['’]ll|\\s+(?:will|should|shall|can|would|could)))\\s+(?=(?i:\(escaped))\\b)"
+    guard let range = text.range(of: opener, options: .regularExpression) else { return nil }
+    let rest = text[range.upperBound...]
+      .trimmingCharacters(in: CharacterSet(charactersIn: ".! ").union(.whitespaces))
+    guard !rest.isEmpty, !rest.contains("?") else { return nil }
+    return rest.prefix(1).uppercased() + rest.dropFirst() + ", please."
+  }
+
+  /// "No, I do not want." to "Do you want to come to dinner with us on Friday?" stops one
+  /// word short (11 tiles on 2026-11-25): the length the request asks for cuts it there.
+  /// Where the question was "want to …", the word is put back.
+  private static func finishingWant(_ text: String, _ all: [String], remark: String?) -> String {
+    guard all.last == "want", let before = all.dropLast().last,
+          before == "not" || before == "don't", let remark else { return text }
+    let asked = words(RemarkKind.focus(of: remark))
+    guard zip(asked, asked.dropFirst()).contains(where: { $0 == "want" && $1 == "to" }) else {
+      return text
+    }
+    let trimmed = text.trimmingCharacters(in: CharacterSet(charactersIn: ".! ").union(.whitespaces))
+    return trimmed + " to."
+  }
+
+  /// How a reply says the user will do something themselves.
+  private static let ownModals: Set<String> = [
+    "will", "should", "shall", "can", "would", "could", "must", "won't", "shouldn't", "can't",
+    "cannot", "wouldn't",
+  ]
+
+  private static let questionWords: Set<String> = ["why", "how", "when", "where", "what"]
 
   /// True when two replies say the same thing in nearly the same words, so the second one
   /// wastes a slot. Measured: "No, I cannot come." and "No, I will not come." in one

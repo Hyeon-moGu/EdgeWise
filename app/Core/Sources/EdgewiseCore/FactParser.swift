@@ -108,12 +108,29 @@ public enum FactParser {
     guard let first = all.first else { return false }
     // "Wants front seats." is a wish for this conversation, not a preference.
     if passingOpeners.contains(first) { return false }
+    // "Needs the bathroom." and "Needs more morphine." are about now; "Needs a wheelchair."
+    // is how they live.
+    if first == "needs" || first == "need" {
+      return all.dropFirst().contains(where: lastingNeeds.contains)
+    }
+    // "Has slept well.", "Has eaten.", "Has taken pills.": what happened, not who they are.
+    // The evaluation of 2026-11-25 stored "Has slept well." in three runs of five. With how
+    // long or how always it lasts: "Has lived in Seattle for twenty years."
+    if first == "has" || first == "have",
+       let next = all.dropFirst().first(where: { !perfectAdverbs.contains($0) }),
+       participles.contains(next) || (next.hasSuffix("ed") && next.count > 4),
+       !all.contains(where: lifelong.contains) {
+      return false
+    }
     if stateOpeners.contains(first) {
       let skipped = all.dropFirst().prefix(while: { degreeWords.contains($0) })
       let rest = Array(all.dropFirst(1 + skipped.count))
       if let next = rest.first {
-        // "Is tired." is how they are now; "Is tired of hospital food." may last.
-        if rest.count == 1, states.contains(next) { return false }
+        // "Is tired." and "Is comfortable with the mask on." are how they are now; "Is tired
+        // of hospital food." and "Is good at chess." may last.
+        if states.contains(next), rest.count == 1 || !["of", "at"].contains(rest[1]) {
+          return false
+        }
         if rest == ["in", "pain"] || rest == ["in", "bed"] { return false }
         // "Is watching TV." is happening now; "Is taking riluzole twice a day." is a routine,
         // and in "Is a morning person." the word after "a" describes them, it is not a verb.
@@ -173,6 +190,31 @@ public enum FactParser {
     "well", "better", "worse", "happy", "sad", "upset", "sleepy", "ready", "sick", "bored",
     "excited", "frustrated", "relieved", "sore", "comfortable", "uncomfortable", "full",
     "awake", "nervous", "worried", "unsure", "sure", "sorry", "glad", "free", "home", "here",
+    "scared", "afraid", "anxious", "lonely", "dizzy", "nauseous", "confused", "calm", "angry",
+    "asleep", "alone",
+  ]
+
+  /// What someone needs for good, not for the next minute.
+  private static let lastingNeeds: Set<String> = [
+    "wheelchair", "walker", "cane", "glasses", "hearing", "oxygen", "help", "assistance",
+    "ventilator", "interpreter", "insulin", "dialysis",
+  ]
+
+  /// Words between "has" and its verb that are not the verb: "Has already eaten."
+  private static let perfectAdverbs: Set<String> = [
+    "not", "already", "just", "now", "also", "really", "recently",
+  ]
+
+  /// Past participles that do not end in "ed".
+  private static let participles: Set<String> = [
+    "slept", "eaten", "taken", "had", "been", "gone", "done", "seen", "felt", "got", "gotten",
+    "made", "said", "told", "found", "lost", "left", "come", "become", "drunk", "woken",
+    "fallen", "heard", "given", "put", "sat", "run", "known", "met", "read", "spoken",
+  ]
+
+  /// Words that make a "has …" fact about a stretch of life rather than one event.
+  private static let lifelong: Set<String> = [
+    "for", "since", "always", "never", "ever", "years", "decades", "long", "all",
   ]
 
   private static let ailments: Set<String> = [
@@ -390,6 +432,63 @@ public enum FactParser {
       .filter { !$0.isEmpty }
       .joined(separator: " ")
   }
+
+  /// The facts to keep of those the model wrote for one exchange.
+  ///
+  /// Every fact must have been said (`isGrounded`). One that rests on a yes alone, on the
+  /// other person's words and not the user's, must also be of a kind that lasts
+  /// (`hasLastingFrame`): most yes-or-no questions are about the moment ("Do you need the
+  /// bathroom?", "Are you scared?"), and a nod to one must not become a note about the user
+  /// that is sent with requests for months.
+  public static func kept(_ facts: [FoundFact], partner: String, spoken: String) -> [FoundFact] {
+    let source = groundingSource(partner: partner, spoken: spoken)
+    let own = groundingSource(partner: "", spoken: spoken)
+    return facts.filter { fact in
+      guard isGrounded(fact.text, in: source) else { return false }
+      return isGrounded(fact.text, in: own) || hasLastingFrame(fact.text)
+    }
+  }
+
+  /// True when the fact is worded as one of the things that stay true of a person: who is
+  /// in their life, what they like, where they are from, what they did, what they take or
+  /// use. A short list on purpose: missing a fact costs little, and the user can type it.
+  public static func hasLastingFrame(_ fact: String) -> Bool {
+    let said = words(canonical(fact))
+    var all = isAboutSomeoneNamed(said) ? Array(said.dropFirst()) : said
+    if all.first == "doesn't" {
+      all.removeFirst()
+    } else if all.starts(with: ["does", "not"]) {
+      all.removeFirst(2)
+    }
+    guard let first = all.first, isLasting(fact) else { return false }
+    let next = all.dropFirst().first ?? ""
+    switch first {
+    case "has", "have":
+      return ["a", "an", "no", "one", "two", "three", "four", "five", "six", "several"]
+        .contains(next) || Int(next) != nil || conditions.contains(next)
+        || conditionEndings.contains(where: next.hasSuffix)
+    case "is", "are":
+      return ["a", "an", "from", "allergic", "married", "retired", "divorced", "widowed",
+              "single", "deaf", "blind", "vegetarian", "vegan", "diabetic", "named", "called"]
+        .contains(next) || Int(next) != nil
+    default:
+      return lastingOpeners.contains(first) || lifePast.contains(first)
+    }
+  }
+
+  private static let lastingOpeners: Set<String> = [
+    "likes", "like", "loves", "love", "enjoys", "enjoy", "prefers", "prefer", "hates", "hate",
+    "dislikes", "dislike", "lives", "works", "takes", "uses", "wears", "speaks", "plays",
+    "watches", "follows", "supports", "drives", "reads", "sings", "paints", "gardens", "cooks",
+    "collects", "drinks", "eats", "smokes", "name", "can", "cannot", "can't",
+  ]
+
+  private static let conditions: Set<String> = [
+    "diabetes", "als", "arthritis", "asthma", "cancer", "dementia", "parkinson's", "epilepsy",
+    "allergies", "copd", "ms", "hypertension", "glaucoma", "migraines",
+  ]
+
+  private static let conditionEndings = ["itis", "osis", "emia", "pathy"]
 
   /// The clauses of the other person's question the reply agrees with, or "" for none.
   /// "Is Emily your daughter?" answered "Yes." gives the whole question.

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		013BD502D98E088FD5FFDBCC /* EdgewiseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3235204044967346DB3907A9 /* EdgewiseApp.swift */; };
 		1B68C8DF141BA0545B680DC9 /* PartnerListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120FA35C5B38A6F248674F94 /* PartnerListener.swift */; };
+		21764F58E6347B88F90EFCEE /* LocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0272BAD16453E48D15293155 /* LocalFiles.swift */; };
 		27F0406A2F74D1166598D946 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9050D732B5816869CA2CFBB /* Models.swift */; };
 		2EB05459844772764870682E /* ReplyEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD8BA1EC6718F72DB36C1BFE /* ReplyEngine.swift */; };
 		3132430B83DE708418344990 /* StyleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BA14BA29AEACBB7D2B5ECDA /* StyleStore.swift */; };
@@ -36,6 +37,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0272BAD16453E48D15293155 /* LocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFiles.swift; sourceTree = "<group>"; };
 		120FA35C5B38A6F248674F94 /* PartnerListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnerListener.swift; sourceTree = "<group>"; };
 		21C490F1C32D1EF7BC97142C /* Edgewise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Edgewise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2B6A77DB109DEC13ACE11265 /* Speaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speaker.swift; sourceTree = "<group>"; };
@@ -98,6 +100,7 @@
 				EC842389E3C2DA32B2A9EFF4 /* EvaluationRun.swift */,
 				2D4CBBD3867842A5FA01D6B9 /* FaceSwitch.swift */,
 				4C9823DF5A0988B41A332E40 /* GoogleService-Info.plist */,
+				0272BAD16453E48D15293155 /* LocalFiles.swift */,
 				3E95E8CD76D910F20B1BAF57 /* MemoryStore.swift */,
 				994DC1093E43E6A77856782E /* MemoryView.swift */,
 				A9050D732B5816869CA2CFBB /* Models.swift */,
@@ -220,6 +223,7 @@
 				013BD502D98E088FD5FFDBCC /* EdgewiseApp.swift in Sources */,
 				733CC8221C2902F7E1F97DF6 /* EvaluationRun.swift in Sources */,
 				D75D2FD6768F9EA04D48D50A /* FaceSwitch.swift in Sources */,
+				21764F58E6347B88F90EFCEE /* LocalFiles.swift in Sources */,
 				FCF7A9B2F4BA78790B1C1D5A /* MemoryStore.swift in Sources */,
 				8BDCEF5AD3836417E5F8AB47 /* MemoryView.swift in Sources */,
 				27F0406A2F74D1166598D946 /* Models.swift in Sources */,

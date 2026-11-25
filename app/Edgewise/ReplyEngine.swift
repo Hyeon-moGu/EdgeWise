@@ -14,6 +14,9 @@ struct Suggestion {
   let factsUsed: Int
   /// Why the replies came from `source`.
   let reason: RouteReason
+  /// True when a device-only fact was in the request these replies were drafted from, so
+  /// whichever of them is said stays out of later requests to the cloud.
+  var drawsOnPrivateFacts = false
   /// What the model wrote, before any check; for the debug evaluation.
   var rawText = ""
   /// The facts that were in the request; for the debug evaluation.
@@ -51,25 +54,31 @@ final class ReplyEngine: @unchecked Sendable {
   // inside the gate, so it sits behind a lock.
   private let styleLock = NSLock()
   private var styleSummary: String?
-  private var styleExamples: [String] = []
 
-  /// - Parameters:
-  ///   - summary: habits only, no quoted words; goes into the instructions of every
-  ///     request, whichever model runs it.
-  ///   - examples: the user's own sentences; only ever given to the on-device model.
-  func setStyle(summary: String?, examples: [String]) {
-    styleLock.withLock {
-      styleSummary = summary
-      styleExamples = examples
-    }
+  /// - Parameter summary: habits only, no quoted words; goes into the instructions of every
+  ///   request, whichever model runs it. The typed sentences themselves are not sent to any
+  ///   model (see `DraftPrompt`).
+  func setStyle(summary: String?) {
+    styleLock.withLock { styleSummary = summary }
   }
 
   private static let minimumUsableReplies = 2
 
-  /// Set by the debug self-test, which only uses fictional lines.
-  static var logsRawOutput = false
-  /// Debug self-test with `-hintdevice`: draft hints on the device first, to compare.
-  static var hintsStayOnDevice = false
+  // Switches for the debug runs. In a release build they are constants, so nothing can
+  // turn on printing of what the models wrote.
+  #if DEBUG
+    /// Set by the debug self-test, which only uses fictional lines.
+    static var logsRawOutput = false
+    /// Debug self-test with `-hintdevice`: draft hints on the device first, to compare.
+    static var hintsStayOnDevice = false
+    /// Debug evaluation with `-trialwording`: ask with `RemarkKind.trialSlotMeanings`, to
+    /// compare the two wordings.
+    static var usesTrialWording = false
+  #else
+    static let logsRawOutput = false
+    static let hintsStayOnDevice = false
+    static let usesTrialWording = false
+  #endif
 
   /// How long a reply request may wait for Gemini to send anything before the on-device model
   /// takes over. Measured cloud drafts took 1.6 to 5.0 s, and 12.5 s once at the start of a
@@ -102,8 +111,10 @@ final class ReplyEngine: @unchecked Sendable {
     UserDefaults.standard.object(forKey: Self.cloudKey) as? Bool ?? true
   }
 
-  /// False only on a device without an on-device model while the cloud is turned off.
-  var canExtractFacts: Bool { onDeviceAvailable || cloudAllowed }
+  /// Learning facts from what the user says needs the on-device model. Without it the user's
+  /// own sentences would have to go to the cloud to be read, and what is learned from them
+  /// is exactly what the app promises to keep on the device.
+  var canExtractFacts: Bool { onDeviceAvailable }
 
   // MARK: - Instructions
 
@@ -147,7 +158,8 @@ final class ReplyEngine: @unchecked Sendable {
   }
 
   private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
-    "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(kind.slotMeanings) \(sentenceRule)"
+    let meanings = usesTrialWording ? kind.trialSlotMeanings : kind.slotMeanings
+    return "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(meanings) \(sentenceRule)"
   }
 
   private static func formatReminder(for direction: Direction, answering remark: String?)
@@ -183,8 +195,13 @@ final class ReplyEngine: @unchecked Sendable {
         let start = ContinuousClock.now
         let session = ai.generativeModelSession(model: cloudModel(timeout: Self.cloudPhotoTimeout),
                                                 instructions: "Reply with one word.")
-        _ = try? await session.respond(to: "Reply with the single word: ready")
-        print("[ReplyEngine] cloud model ready: \(String(format: "%.1f", Self.elapsed(since: start))) s")
+        do {
+          _ = try await session.respond(to: "Reply with the single word: ready")
+          print("[ReplyEngine] cloud model ready: \(String(format: "%.1f", Self.elapsed(since: start))) s")
+        } catch {
+          // Said as it is: "ready" after a 20 s time-out hid a cloud that was not answering.
+          print("[ReplyEngine] cloud model not reached after \(String(format: "%.1f", Self.elapsed(since: start))) s: \(String(describing: error).prefix(120))")
+        }
       }
     }
     guard onDeviceAvailable else { return }
@@ -243,7 +260,6 @@ final class ReplyEngine: @unchecked Sendable {
       }
       let request = DraftRequest(history: history, pendingPartner: pendingPartner,
                                  facts: requestFacts,
-                                 examples: styleLock.withLock { styleExamples },
                                  avoid: avoid, reminder: reminder, isHint: hint != nil)
       guard let plan = RoutePlan.decide(
         onDeviceAvailable: onDeviceAvailable, cloudAllowed: cloudAllowed,
@@ -267,7 +283,10 @@ final class ReplyEngine: @unchecked Sendable {
                               seconds: Self.elapsed(since: start),
                               withheldFacts: DraftPrompt.withheld(request, for: step),
                               factsUsed: DraftPrompt.facts(request, for: step).count,
-                              reason: plan.reason(after: step, ranOn: source), rawText: raw,
+                              reason: plan.reason(after: step, ranOn: source),
+                              drawsOnPrivateFacts: DraftPrompt.facts(request, for: step)
+                                .contains { $0.tier == .deviceOnly },
+                              rawText: raw,
                               sentFacts: DraftPrompt.facts(request, for: step).map(\.text))
           }
           print("[ReplyEngine] \(step) request declined")
@@ -341,6 +360,10 @@ final class ReplyEngine: @unchecked Sendable {
     try Task.checkCancellation()
     let source: ReplySource = step == .device ? .onDevice : Self.source(of: version)
     if Self.logsRawOutput {
+      // Which remembered facts went with the request: an odd reply is often one of these
+      // pushed into an answer it has nothing to do with.
+      let sent = DraftPrompt.facts(request, for: step).map(\.text)
+      if !sent.isEmpty { print("[ReplyEngine] facts sent: \(sent.joined(separator: " | "))") }
       print("[ReplyEngine] raw\(hint == nil ? "" : " hint"): \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
       print("[ReplyEngine] route: \(step), answered \(Self.name(source))")
     }
@@ -418,8 +441,8 @@ final class ReplyEngine: @unchecked Sendable {
 
   // MARK: - Memory extraction
 
-  /// Pulls durable facts out of one exchange. Runs on-device when the model is available and
-  /// never falls back from there; devices without it use the cloud model.
+  /// Pulls durable facts out of one exchange, on the device only. A device without the
+  /// on-device model learns nothing (see `canExtractFacts`).
   func extractFacts(partner: String, spoken: String) async throws -> [FactParser.FoundFact] {
     try await gate.enqueue { [self] in
       guard canExtractFacts else { return [] }
@@ -427,17 +450,16 @@ final class ReplyEngine: @unchecked Sendable {
       The other person said: "\(partner)"
       The user replied: "\(spoken)"
       """
-      let model: any LanguageModelProvider = onDeviceAvailable ? onDeviceModel() : cloudModel()
-      let session = ai.generativeModelSession(model: model,
+      let session = ai.generativeModelSession(model: onDeviceModel(),
                                               instructions: Self.memoryInstructions)
       let text = try await session.respond(to: prompt).content
       if Self.logsRawOutput {
         print("[ReplyEngine] raw facts: \(text.replacingOccurrences(of: "\n", with: " ⏎ "))")
       }
       // A small model sometimes makes a fact up. Keep only facts whose words appear in what
-      // the user said, or in what the other person said when the user agreed with it.
-      let source = FactParser.groundingSource(partner: partner, spoken: spoken)
-      return FactParser.parse(text).filter { FactParser.isGrounded($0.text, in: source) }
+      // the user said, or in what the other person said when the user agreed with it; and
+      // of those that rest on a yes alone, only the kinds that last.
+      return FactParser.kept(FactParser.parse(text), partner: partner, spoken: spoken)
     }
   }
 

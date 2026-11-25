@@ -27,6 +27,17 @@ public enum ReplyParser {
     var seenSlots = Set<Int>()
     var seenTexts = Set<String>()
     var replies: [Reply] = []
+    // A greeting, thanks or a goodbye has a set answer (see `SocialFormula`): it takes the
+    // first tiles, whatever the model wrote there. Not when the user asked for other replies
+    // and it was among those shown.
+    if let remark, roles.first == .react {
+      for (slot, answer) in SocialFormula.replies(to: remark).enumerated()
+      where slot < roles.count && !shownKeys.contains(normalized(answer)) {
+        seenSlots.insert(slot)
+        seenTexts.insert(answer.lowercased())
+        replies.append(Reply(text: answer, role: roles[slot], slot: slot))
+      }
+    }
     for line in lines {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       guard let digit = trimmed.first?.wholeNumberValue, (1 ... 4).contains(digit) else {
@@ -40,7 +51,11 @@ public enum ReplyParser {
       // The small model sometimes hands the other person's own question back as a reply. In
       // the ASK slot, an open question about the user is asked back instead ("What about
       // you?" for "How was your day?").
-      if isEcho(normalized(body), of: remarkSentences) {
+      // "I said, "Damn, the car won't start."" hands the remark back with a label on it.
+      let said = body.replacingOccurrences(of: #"^(?i)i said[,:]?\s*[\"“”']*"#, with: "",
+                                           options: .regularExpression)
+      if isEcho(normalized(body), of: remarkSentences)
+        || (said != body && isEcho(normalized(said), of: remarkSentences)) {
         guard role == .ask, let remark, ReplyCheck.handsBack(remark) else { continue }
         body = ReplyCheck.sameQuestionBack
       }
@@ -113,8 +128,12 @@ public enum ReplyParser {
     guard replies.count >= 2, replies.contains(where: { $0.slot != nil }) else { return replies }
     var result = replies
     var texts = Set(replies.map { normalized($0.text) })
+    // After a yes-or-no question "Can you tell me more?" asks about nothing ("Did you take
+    // your medicine?"); "Why do you ask?" is what a person asks back there.
+    let answersYesOrNo = roles.contains(.yes) && roles.contains(.no)
     for (slot, role) in roles.enumerated() where !replies.contains(where: { $0.slot == slot }) {
-      guard let text = standIn(for: role), texts.insert(normalized(text)).inserted else {
+      let plain = role == .ask && answersYesOrNo ? "Why do you ask?" : standIn(for: role)
+      guard let text = plain, texts.insert(normalized(text)).inserted else {
         continue
       }
       result.append(Reply(text: text, role: role, slot: slot))

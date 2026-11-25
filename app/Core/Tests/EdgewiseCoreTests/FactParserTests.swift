@@ -232,6 +232,45 @@ final class FactParserTests: XCTestCase {
                                               spoken: "Is the game at noon?"), "")
   }
 
+  func testWhatHappenedOrIsNeededNowIsNotAFactAboutThePerson() {
+    // Found in review, 2026-11-25; "Has slept well." was stored in three evaluation runs.
+    for fact in ["Has slept well.", "Has eaten.", "Has already taken pills.", "Is scared.",
+                 "Is ready for bed.", "Is comfortable with the mask on.", "Needs the bathroom.",
+                 "Needs more morphine.", "Is worried about the surgery."] {
+      XCTAssertFalse(FactParser.isLasting(fact), fact)
+    }
+    for fact in ["Has lived in Seattle for twenty years.", "Has never liked coffee.",
+                 "Has been married since 1980.", "Has a brother named Tom.",
+                 "Needs a wheelchair.", "Needs help with stairs.", "Is scared of dogs.",
+                 "Is good at chess."] {
+      XCTAssertTrue(FactParser.isLasting(fact), fact)
+    }
+  }
+
+  func testAFactThatRestsOnAYesAloneMustBeOfAKindThatLasts() {
+    func kept(_ fact: String, partner: String, spoken: String) -> [String] {
+      FactParser.kept(FactParser.parse(fact), partner: partner, spoken: spoken).map(\.text)
+    }
+    // A nod to a question about the moment leaves nothing behind.
+    XCTAssertEqual(kept("Has pain in the back.", partner: "Do you have pain in your back?",
+                        spoken: "Yes."), [])
+    XCTAssertEqual(kept("Is hungry for soup.", partner: "Are you hungry for soup?",
+                        spoken: "Yes."), [])
+    XCTAssertEqual(kept("Goes outside in the garden.",
+                        partner: "Do you go outside in the garden?", spoken: "Yes."), [])
+    // Who is in their life, what they like, what they have: kept.
+    XCTAssertEqual(kept("Emily is a daughter.", partner: "Is Emily your daughter?",
+                        spoken: "Yes."), ["Emily is a daughter."])
+    XCTAssertEqual(kept("Likes fish.", partner: "Do you like fish?", spoken: "Yes."),
+                   ["Likes fish."])
+    XCTAssertEqual(kept("Has diabetes.", partner: "Do you have diabetes?", spoken: "Yes."),
+                   ["Has diabetes."])
+    // What the user said in their own words is judged as before.
+    XCTAssertEqual(kept("Goes outside in the garden every morning.", partner: "What do you do?",
+                        spoken: "I go outside in the garden every morning."),
+                   ["Goes outside in the garden every morning."])
+  }
+
   func testPassingStatesAreNotKept() {
     let feeling = "How are you feeling?"
     for fact in ["Is tired today.", "Is tired.", "Is feeling okay right now."] {

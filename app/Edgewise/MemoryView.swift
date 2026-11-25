@@ -125,7 +125,7 @@ struct MemoryView: View {
           Text("Nothing yet. Each reply you give is remembered with what it answered.")
             .foregroundStyle(.secondary)
         }
-        ForEach(choices.recent.prefix(8)) { choice in
+        ForEach(choices.recent) { choice in
           VStack(alignment: .leading, spacing: 3) {
             Text(choice.reply)
               .font(.body.weight(.semibold))
@@ -261,7 +261,7 @@ struct MemoryView: View {
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
       } footer: {
-        Text("Every request to a model since the app was opened. No conversation text is kept in this list, and it is cleared when the app closes.")
+        Text("Every request that carried something from the conversation to a model, since the app was opened. No conversation text is kept in this list, and it is cleared when the app closes.")
       }
 
       Section {
@@ -357,6 +357,7 @@ private struct ActivityRow: View {
     case .photo: "Photo described \(place)"
     case .memory: "Memory updated \(place)"
     case .recall: "Reply recalled from your history"
+    case .question: "Question drafted \(place)"
     }
   }
 
@@ -377,7 +378,7 @@ private struct ActivityRow: View {
       }
     case .photo:
       parts.append("photo sent, no remembered facts sent")
-    case .memory:
+    case .memory, .question:
       break
     case .recall:
       return "no model used"

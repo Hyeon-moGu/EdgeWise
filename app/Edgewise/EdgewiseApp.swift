@@ -36,6 +36,12 @@ struct EdgewiseApp: App {
               return
             }
             let arguments = ProcessInfo.processInfo.arguments
+            // A scripted run talks to the models, not to whoever sits in front of the
+            // camera: on the iPad a nod during an evaluation made the app speak.
+            if arguments.contains("-evaluate") || arguments.contains("-selftest")
+              || arguments.contains("-questionback") {
+              model.access.setEnabled(false, remembered: false)
+            }
             if arguments.contains("-evaluate") {
               await AppConfig.shared.refresh()
               let runs = arguments.firstIndex(of: "-runs")
