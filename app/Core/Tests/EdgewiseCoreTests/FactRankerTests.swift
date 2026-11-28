@@ -160,6 +160,22 @@ final class FactRankerTests: XCTestCase {
     }
   }
 
+  func testNewsBeforeAnOpenQuestionBringsNoFactsOfItsTopic() {
+    let facts = picked(
+      "The nurse said they might take the tube out tomorrow. How do you feel about that?")
+    XCTAssertFalse(facts.contains(tired.text))
+    XCTAssertFalse(facts.contains(riluzole.text))
+    XCTAssertFalse(facts.contains(als.text))
+  }
+
+  func testTheAskingSentenceStillBringsItsFacts() {
+    XCTAssertEqual(Set(picked("How are you feeling this afternoon?")),
+                   [tired.text, riluzole.text, als.text])
+    XCTAssertEqual(
+      Set(picked("Emily called. Should she come Saturday morning or Sunday afternoon?")),
+      [emily.text, tired.text])
+  }
+
   func testAgeAndBackStillBringTheirFacts() {
     let age = MemoryFact(text: "Is 72 years old.", tier: .shareable)
     let back = MemoryFact(text: "Has pain in the lower back.", tier: .deviceOnly)

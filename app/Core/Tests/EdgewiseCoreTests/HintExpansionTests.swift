@@ -179,4 +179,43 @@ final class HintExpansionTests: XCTestCase {
     XCTAssertEqual(HintExpansion.unglued("Yes, morning is best, I think.", hint: "morning"),
                    "Yes, morning is best, I think.")
   }
+
+  // MARK: - When hinted tiles stay
+
+  func testHintedTilesOutlastAStatementAndTheSameQuestionButNotANewOne() {
+    let bring = "What would you like me to bring from home?"
+    XCTAssertTrue(HintExpansion.outlasts("Take your time.", builtFor: bring))
+    XCTAssertFalse(HintExpansion.outlasts("Are you allergic to penicillin?", builtFor: bring))
+    XCTAssertTrue(HintExpansion.outlasts(bring, builtFor: bring))
+    XCTAssertFalse(HintExpansion.outlasts("Do you want tea?", builtFor: nil))
+  }
+
+  func testAHintAnswersTheLatestQuestionSinceTheUserSpoke() {
+    let bring = "What would you like me to bring from home?"
+    let partner = { Turn(speaker: .partner, text: $0) }
+    XCTAssertEqual(HintExpansion.remark(answeredIn: [partner(bring), partner("Take your time.")]),
+                   bring)
+    XCTAssertEqual(HintExpansion.remark(answeredIn: [partner(bring)]), bring)
+    // Nothing asked since the user spoke: the latest remark.
+    XCTAssertEqual(HintExpansion.remark(answeredIn: [
+      partner(bring), Turn(speaker: .user, text: "My glasses."), partner("Okay, I will."),
+    ]), "Okay, I will.")
+    XCTAssertNil(HintExpansion.remark(answeredIn: [partner(bring),
+                                                   Turn(speaker: .user, text: "My glasses.")]))
+    XCTAssertNil(HintExpansion.remark(answeredIn: [partner(bring),
+                                                   Turn(speaker: .scene, text: "A menu.")]))
+    XCTAssertNil(HintExpansion.remark(answeredIn: []))
+  }
+
+  func testHintedTilesOutlastAPromptForTheAnswerAndTheQuestionAskedAgain() {
+    let bring = "What would you like me to bring from home?"
+    for remark in ["Okay?", "Right?", "Well?", "Sorry, what would you like me to bring from home?",
+                   "I said, what would you like me to bring from home?"] {
+      XCTAssertTrue(HintExpansion.outlasts(remark, builtFor: bring), remark)
+    }
+    for remark in ["What would you like me to bring?", "Did you hear me?",
+                   "Or should I just pick something?"] {
+      XCTAssertFalse(HintExpansion.outlasts(remark, builtFor: bring), remark)
+    }
+  }
 }

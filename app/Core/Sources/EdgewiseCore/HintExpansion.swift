@@ -76,6 +76,31 @@ public enum HintExpansion {
     return reply
   }
 
+  /// Whether tiles built on a hint for `original` still fit after the other person says
+  /// `remark`: a statement ("Take your time.") or the same question again keeps them, a new
+  /// question does not.
+  public static func outlasts(_ remark: String, builtFor original: String?) -> Bool {
+    if RemarkKind.classify(remark) == .statement { return true }
+    guard let original else { return false }
+    let asked = ReplyParser.normalized(RemarkKind.focus(of: original))
+    // "Okay?" after the question presses for its answer; "Sorry, what …?" asks it again.
+    return ReplyParser.normalized(RemarkKind.focus(of: remark)).hasSuffix(asked)
+      || ReplyParser.normalized(RemarkKind.focus(of: original + " " + remark)) == asked
+  }
+
+  /// The remark a hint answers: the other person's latest question since the user last
+  /// spoke, or else their latest remark. "Take your time." after the question does not take
+  /// its place, so the question asked again keeps the hinted tiles.
+  public static func remark(answeredIn turns: [Turn]) -> String? {
+    var latest: String?
+    for turn in turns.reversed() {
+      guard turn.speaker == .partner else { break }
+      if RemarkKind.classify(turn.text) != .statement { return turn.text }
+      if latest == nil { latest = turn.text }
+    }
+    return latest
+  }
+
   // MARK: - Words
 
   private static func stems(_ text: String) -> Set<String> {

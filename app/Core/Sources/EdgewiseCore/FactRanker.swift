@@ -38,17 +38,28 @@ public enum FactRanker {
   /// The facts to put in the prompt: every word match and, for an open question, at most two
   /// topic-only matches.
   ///
-  /// Anything else gets word matches only. A topic match does not change a yes, a no or a
-  /// choice, and under a statement the model turns it into a reply of its own ("I get tired"
-  /// to news about the nurse); either way it would only pin the request to the device and mark
-  /// what was said as private.
+  /// Word matches come from the whole remark; topic matches and the open-question test come
+  /// from the sentence that asks (`RemarkKind.focus(of:)`), so news told before a question
+  /// ("The nurse said…") does not bring facts of its topic. Anything else gets word matches
+  /// only. A topic match does not change a yes, a no or a choice, and under a statement the
+  /// model turns it into a reply of its own ("I get tired" to news about the nurse); either way
+  /// it would only pin the request to the device and mark what was said as private.
   public static func relevant(to remark: String, in facts: [MemoryFact],
                               limit: Int = 4) -> [MemoryFact] {
-    let all = scores(for: remark, in: facts)
-    let strong = all.filter { $0.strength == 2 }
-    let topical = RemarkKind.classify(remark) == .open
-      ? Array(all.filter { $0.strength == 1 }.prefix(2)) : []
-    return Array((strong + topical).prefix(limit)).map(\.fact)
+    let strong = scores(for: remark, in: facts).filter { $0.strength == 2 }.map(\.fact)
+    let focus = RemarkKind.focus(of: remark)
+    let topical = RemarkKind.classify(focus) == .open
+      ? Array(scores(for: focus, in: facts)
+        .filter { $0.strength == 1 && !strong.contains($0.fact) }.prefix(2).map(\.fact))
+      : []
+    return Array((strong + topical).prefix(limit))
+  }
+
+  /// Whether typed words share a word with any device-only fact. Asked of every fact, before
+  /// any limit on how many go with a request: a hint that names a device-only fact gives it
+  /// away whether or not the fact itself is sent.
+  public static func namesDeviceOnlyFact(_ text: String, in facts: [MemoryFact]) -> Bool {
+    scores(for: text, in: facts.filter { $0.tier == .deviceOnly }).contains { $0.strength == 2 }
   }
 
   // MARK: - Words

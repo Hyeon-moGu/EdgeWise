@@ -270,9 +270,11 @@ final class ReplyParserCheckTests: XCTestCase {
                    ["It was quiet.", "It was busy.", "How was your weekend?", "I don’t know."])
     let seats = "1. Yes, I want front seats.\n2. No, I don’t need front seats."
       + "\n3. Is this section crowded?\n4. I’m not sure yet."
+    // The offer's set answers were shown, so the model's own lines come through.
     XCTAssertEqual(ReplyParser.parse(seats, roles: yesNo,
                                      echoOf: "Great. Do you want me to get tickets near the front?",
-                                     context: [], complete: true).map(\.text),
+                                     excluding: ReplyParser.offerAnswers, context: [],
+                                     complete: true).map(\.text),
                    ["Yes, I want front seats.", "No, I don’t need front seats.",
                     "Is this section crowded?", "I’m not sure yet."])
     // Each pair also stays when it arrives after two kept replies, where the rule applies.
@@ -390,5 +392,179 @@ final class ReplyParserCalmTests: XCTestCase {
     let replies = ReplyParser.parse("1. Let's go to the game!\n2. I'd rather stay home.\n",
                                     roles: RemarkKind.choice.roles, complete: true)
     XCTAssertEqual(replies.map(\.text), ["Let's go to the game.", "I'd rather stay home."])
+  }
+}
+
+final class ReplyParserOfferTests: XCTestCase {
+  private let yesNo = RemarkKind.yesNo.roles
+  private let stay = "Do you want me to stay a little longer?"
+  private let raw = """
+  1. Yes, I want you to stay.
+  2. No, I want you to leave.
+  3. Why do you want me to stay?
+  4. I'm not sure.
+  """
+
+  private func tiles(_ text: String, remark: String, roles: [SlotRole]? = nil,
+                     excluding shown: [String] = []) -> [String] {
+    let roles = roles ?? yesNo
+    let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: shown,
+                                   context: [], complete: true)
+    return ReplyParser.filling(parsed, roles: roles, remark: remark).map(\.text)
+  }
+
+  func testAnOfferIsAnsweredWithThanks() {
+    XCTAssertEqual(tiles(raw, remark: stay),
+                   ["Yes, please.", "No, thank you.", "Could you also help me with something?",
+                    "I'm not sure."])
+  }
+
+  func testOnceTheSetAnswersWereShownTheModelsLinesAreUsed() {
+    XCTAssertEqual(tiles(raw, remark: stay, excluding: ["Yes, please.", "No, thank you."]),
+                   ["Yes, I want you to stay.", "No, I want you to leave.",
+                    "Could you also help me with something?", "I'm not sure."])
+  }
+
+  func testAfterAnyRepliesWereShownTheSetAnswersAreNotAddedAgain() {
+    let first = tiles(raw, remark: stay)
+    let next = "1. Yes, that would be nice.\n2. No, you should get home.\n3. Is it late already?\n"
+      + "4. Maybe for a bit."
+    XCTAssertEqual(tiles(next, remark: stay, excluding: first),
+                   ["Yes, that would be nice.", "No, you should get home.", "Is it late already?",
+                    "Maybe for a bit."])
+    // Shown without the set answers, after a request for four of one kind.
+    XCTAssertEqual(tiles(next, remark: stay, excluding: ["Yes, please stay."]),
+                   ["Yes, that would be nice.", "No, you should get home.", "Is it late already?",
+                    "Maybe for a bit."])
+  }
+
+  func testSetAnswersAloneAreAFailedDraftOnceTheModelHasFinished() {
+    XCTAssertTrue(tiles("", remark: stay).isEmpty)
+    XCTAssertTrue(tiles("I'm sorry, but I cannot assist with that request.", remark: stay)
+      .isEmpty)
+    XCTAssertTrue(tiles("1. I cannot provide that.\n2. As an AI I can't help with that.",
+                        remark: stay).isEmpty)
+    XCTAssertTrue(tiles("", remark: "Thank you.", roles: RemarkKind.statement.roles).isEmpty)
+    // While the model writes, the set answers show at once.
+    XCTAssertEqual(ReplyParser.parse("", roles: yesNo, echoOf: stay, context: [],
+                                     complete: false).map(\.text),
+                   ReplyParser.offerAnswers)
+    XCTAssertEqual(tiles("1. Yes, I'd like that.\n4. Maybe for a bit.", remark: stay),
+                   ["Yes, please.", "No, thank you.", "Could you also help me with something?",
+                    "Maybe for a bit."])
+  }
+
+  func testAQuestionThatOffersNothingKeepsTheModelsLines() {
+    let text = "1. Yes, a little.\n2. No, I'm warm.\n3. Is the window open?\n4. I'm not sure."
+    XCTAssertEqual(tiles(text, remark: "Are you cold?"),
+                   ["Yes, a little.", "No, I'm warm.", "Is the window open?", "I'm not sure."])
+  }
+
+  func testAnOfferToLeaveKeepsTheModelsLines() {
+    let text = "1. Yes, you can go.\n2. No, stay a bit.\n3. Why do you have to go?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(tiles(text, remark: "Should I go?"),
+                   ["Yes, you can go.", "No, stay a bit.", "Why do you have to go?",
+                    "I'm not sure."])
+  }
+
+  func testAQuestionAboutTheSpeakerKeepsTheModelsLines() {
+    let worried = "1. Yes, a little.\n2. No, I will be fine.\n3. What happened?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(tiles(worried, remark: "Should I be worried?"),
+                   ["Yes, a little.", "No, I will be fine.", "What happened?",
+                    "I'm not sure."])
+    let ask = "1. Yes, go ahead.\n2. No, not now.\n3. What is it about?\n4. I'm not sure."
+    XCTAssertEqual(tiles(ask, remark: "Can I ask you something?"),
+                   ["Yes, go ahead.", "No, not now.", "What is it about?", "I'm not sure."])
+  }
+
+  func testOffersPutAsWantMeToOrShallIAreAnsweredWithThanks() {
+    let text = "1. Yes, a little.\n2. No, keep it shut.\n3. Is it cold out?\n4. I'm not sure."
+    for remark in ["Would you like me to open the window?", "Do you need me to open the window?",
+                   "Want me to open the window?", "Need me to open the window?",
+                   "Shall I open the window?"] {
+      XCTAssertEqual(Array(tiles(text, remark: remark).prefix(2)),
+                     ["Yes, please.", "No, thank you."], remark)
+    }
+    let longer = "1. Yes, I'd like that.\n2. No, go home and rest.\n3. How long can you stay?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(tiles(longer, remark: "Do you want me to stay a little longer?"),
+                   ["Yes, please.", "No, thank you.", "How long can you stay?", "I'm not sure."])
+  }
+
+  func testAdviceAndPermissionQuestionsKeepTheModelsYesAndNo() {
+    let marry = "1. Yes, if you love him.\n2. No, take your time.\n3. Do you love him?\n"
+      + "4. Only you can know."
+    XCTAssertEqual(Array(tiles(marry, remark: "Should I marry him?").prefix(2)),
+                   ["Yes, if you love him.", "No, take your time."])
+    let smoke = "1. Yes, the window is open.\n2. No, please go outside.\n3. Can you wait?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(Array(tiles(smoke, remark: "Can I smoke in here?").prefix(2)),
+                   ["Yes, the window is open.", "No, please go outside."])
+    let job = "1. Yes, it sounds like a good move.\n2. No, stay near family.\n"
+      + "3. What does it pay?\n4. I'm not sure."
+    XCTAssertEqual(Array(tiles(job, remark: "Should I take the job in Portland?").prefix(2)),
+                   ["Yes, it sounds like a good move.", "No, stay near family."])
+  }
+
+  func testShouldIOffersAreThankedOnlyWhereALineTakesTheActionOn() {
+    let raiseRemark = "Should I raise the head of your bed a little?"
+    let mine = "1. Yes, a little higher.\n2. No, it is fine.\n3. Is it too low?\n4. I'm not sure."
+    XCTAssertEqual(Array(tiles(mine, remark: raiseRemark).prefix(2)),
+                   ["Yes, a little higher.", "No, it is fine."])
+    let raise = "1. Yes, I will raise it.\n2. No, I won't raise it.\n3. Is it too low?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(Array(tiles(raise, remark: raiseRemark).prefix(2)),
+                   ["Yes, please.", "No, thank you."])
+    let doctor = "1. Yes, I will tell him.\n2. No, I don't want to talk.\n"
+      + "3. What will you say?\n4. I'm not sure."
+    XCTAssertEqual(Array(tiles(doctor, remark: "Should I tell the doctor about my sleep?")
+                    .prefix(2)), ["Yes, please.", "No, I don't want to talk."])
+    let window = "1. Yes, a little.\n2. No, keep it shut.\n3. Is it cold out?\n4. I'm not sure."
+    XCTAssertEqual(Array(tiles(window, remark: "Should I open the window a little?").prefix(2)),
+                   ["Yes, a little.", "No, keep it shut."])
+  }
+
+  func testFourYesRepliesAreNotReplaced() {
+    let roles = Array(repeating: Direction.yes.role, count: 4)
+    let text = "1. Yes, that would be nice.\n2. Sure, for a while.\n3. Yes, until dinner.\n"
+      + "4. Please do."
+    XCTAssertEqual(tiles(text, remark: stay, roles: roles),
+                   ["Yes, that would be nice.", "Sure, for a while.", "Yes, until dinner.",
+                    "Please do."])
+  }
+
+  func testModelLinesUnderTheSetAnswersStillMakeADraft() {
+    XCTAssertEqual(tiles("1. Yes, I want you to stay.\n2. No, I want to rest.", remark: stay),
+                   ["Yes, please.", "No, thank you.", "Could you also help me with something?",
+                    "I'm not sure."])
+    XCTAssertEqual(tiles("1. Good morning to you.\n2. Hi there.", remark: "Good morning!",
+                         roles: RemarkKind.statement.roles).count, 3)
+  }
+
+  func testDifferentRepliesToAnOfferKeepTheModelsOwnRefusal() {
+    let first = tiles(raw, remark: stay)
+    let next = "1. Yes, stay until dinner.\n2. No, I'll rest now.\n3. How long can you stay?\n"
+      + "4. Maybe a little."
+    XCTAssertEqual(tiles(next, remark: stay, excluding: first)[1], "No, I'll rest now.")
+  }
+
+  func testAnOfferToLeaveSomethingUndoneKeepsTheModelsLines() {
+    let text = "1. Yes, keep it between us.\n2. No, you can tell Emily.\n3. Who knows already?\n"
+      + "4. I'm not sure."
+    XCTAssertEqual(tiles(text, remark: "Do you want me to not tell anyone?"),
+                   ["Yes, keep it between us.", "No, you can tell Emily.", "Who knows already?",
+                    "I'm not sure."])
+  }
+
+  func testAdviceGetsAQuestionBackNotAnOfferOfHelp() {
+    let marry = "1. Yes, he is good to you.\n2. No, you should wait.\n3. Why do you ask me?\n"
+      + "4. Only you can know."
+    XCTAssertEqual(tiles(marry, remark: "Should I marry him?")[2], "Why do you ask me?")
+    let asks = "1. Why do you want to marry him?\n2. Do you love him?\n3. Why now?\n"
+      + "4. What does your mother think?"
+    XCTAssertEqual(tiles(asks, remark: "Should I marry him?",
+                         roles: Array(repeating: .ask, count: 4)).count, 4)
   }
 }

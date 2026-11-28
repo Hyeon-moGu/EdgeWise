@@ -39,10 +39,4 @@ final class StyleProfileTests: XCTestCase {
       XCTAssertFalse(description.contains(word), word)
     }
   }
-
-  func testExamplesAreRecentShortAndDistinct() {
-    let samples = ["First one.", "Yeah, okay.", "yeah, okay.", "Hi", "Sounds good to me.",
-                   "This sentence is far too long to be useful as an example of how I usually talk to people."]
-    XCTAssertEqual(StyleProfile.examples(from: samples), ["Sounds good to me.", "yeah, okay.", "First one."])
-  }
 }

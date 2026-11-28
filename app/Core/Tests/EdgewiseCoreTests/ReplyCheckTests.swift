@@ -217,6 +217,111 @@ final class ReplyCheckTests: XCTestCase {
                    "Yes, I will do it.")
   }
 
+  func testAnOfferIsDeclinedNotTakenOverByTheUser() {
+    XCTAssertEqual(check("No, I want to go.", .no,
+                         remark: "Do you want me to stay a little longer?"), "No, I want to go.")
+    XCTAssertEqual(check("No, I don't want to talk.", .no,
+                         remark: "Should I tell the doctor you've been having trouble sleeping?"),
+                   "No, I don't want to talk.")
+    XCTAssertEqual(check("No, I'm fine.", .no,
+                         remark: "Do you want me to stay a little longer?"), "No, I'm fine.")
+    // Nothing is offered: the user's own plan is kept.
+    XCTAssertEqual(check("No, I want to go home.", .no,
+                         remark: "Do you want to stay here tonight?"), "No, I want to go home.")
+  }
+
+  func testAQuestionAboutTheSpeakerIsNotAnOffer() {
+    XCTAssertEqual(check("Yes, I will be fine.", .yes, remark: "Should I be worried?"),
+                   "Yes, I will be fine.")
+    XCTAssertEqual(check("No, I will be fine.", .no, remark: "Should I be worried?"),
+                   "No, I will be fine.")
+    XCTAssertEqual(check("Yes, I will ask.", .yes, remark: "Can I ask you something?"),
+                   "Yes, I will ask.")
+    // An offer put as "want me to" stays an offer whatever its verb.
+    XCTAssertEqual(check("Yes, I want you to be quiet.", .yes,
+                         remark: "Do you want me to be quiet?"), "Yes, I want you to be quiet.")
+    XCTAssertEqual(check("No, I will not be quiet.", .no, remark: "Do you want me to be quiet?"),
+                   "No, thank you.")
+  }
+
+  func testAskingIsAnOfferOnlyWhenNobodyIsAskedLeaveToSpeak() {
+    XCTAssertEqual(check("Yes, I will ask her.", .yes,
+                         remark: "Should I ask the nurse for another blanket?"), "Yes, please.")
+    XCTAssertEqual(check("No, I will not ask.", .no,
+                         remark: "Shall I ask them to bring your lunch?"), "No, thank you.")
+    // "Can I ask, …" only opens the question that offers.
+    XCTAssertEqual(check("Yes, I will call Emily.", .yes,
+                         remark: "Can I ask, do you want me to call Emily?"), "Yes, please.")
+    XCTAssertEqual(check("Yes, I will ask.", .yes, remark: "Can I ask?"), "Yes, I will ask.")
+  }
+
+  func testTheVerbOfAnOfferComesAfterAnAdverbAndNotAfterHaveOrNot() {
+    XCTAssertEqual(check("Yes, I will leave it.", .yes, remark: "Should I just leave it?"),
+                   "Yes, please.")
+    XCTAssertEqual(check("Yes, I will bring it.", .yes, remark: "Could I also bring tea?"),
+                   "Yes, please.")
+    // Asking about something done, borrowing and "not" offer nothing.
+    XCTAssertEqual(check("Yes, I would have liked that.", .yes,
+                         remark: "Should I have called first?"), "Yes, I would have liked that.")
+    XCTAssertEqual(check("Why didn't you call?", .ask, remark: "Should I have called first?"),
+                   "Why didn't you call?")
+    XCTAssertEqual(check("Yes, I can borrow it.", .yes,
+                         remark: "Could I possibly borrow your charger?"), "Yes, I can borrow it.")
+    XCTAssertEqual(check("No, I will tell her.", .no, remark: "Should I not tell her?"),
+                   "No, I will tell her.")
+  }
+
+  func testWhatSomeoneElseWantsIsNotAnOffer() {
+    for remark in ["Does Emily want me to pick her up?",
+                   "Did the doctor want me to wait outside?",
+                   "Do they need me to sign anything?",
+                   "You don't want me to stay, do you?"] {
+      XCTAssertEqual(check("No, I want to rest.", .no, remark: remark), "No, I want to rest.",
+                     remark)
+    }
+    XCTAssertEqual(check("No, I want to rest.", .no, remark: "Would you like me to stay?"),
+                   "No, I want to rest.")
+  }
+
+  func testUnderAnOfferTheQuestionBackMayAskForHelp() {
+    // "me" after "help" is the user asking, not taking the offer on.
+    XCTAssertEqual(check("Could you help me get up?", .ask, remark: "Can I get you anything?"),
+                   "Could you help me get up?")
+    XCTAssertEqual(check("Can you help me sit up?", .ask, remark: "Can I help you with that?"),
+                   "Can you help me sit up?")
+    XCTAssertEqual(check("Will I be able to go home?", .ask,
+                         remark: "Do you want me to be honest?"), "Will I be able to go home?")
+    XCTAssertNil(check("When do I take my pills?", .ask,
+                       remark: "Do you want me to take your tray?"))
+    XCTAssertNil(check("Can I get more pillows?", .ask, remark: "Can I get you anything?"))
+  }
+
+  func testFourNoRepliesToAnOfferAreNotAllMadeThanks() {
+    let roles = Array(repeating: Direction.no.role, count: 4)
+    let text = "1. No, I'll be fine on my own.\n2. No, I want to rest now.\n"
+      + "3. No, I will manage.\n4. No, I don't want to keep you."
+    let parsed = ReplyParser.parse(text, roles: roles,
+                                   echoOf: "Do you want me to stay a little longer?",
+                                   context: [], complete: true)
+    XCTAssertEqual(parsed.map(\.text), ["No, I'll be fine on my own.", "No, I want to rest now.",
+                                        "No, I will manage.", "No, I don't want to keep you."])
+  }
+
+  func testAnOfferToLeaveIsNotDeclinedWithThanks() {
+    XCTAssertEqual(check("No, I'll miss you.", .no, remark: "Should I go?"), "No, I'll miss you.")
+  }
+
+  func testUnderAnOfferTheQuestionBackDoesNotSwapPlacesOrAskWhy() {
+    let raise = "Should I raise the head of your bed a little?"
+    let stay = "Do you want me to stay a little longer?"
+    XCTAssertEqual(check("Why does the head need raising?", .ask, remark: raise),
+                   "Why does the head need raising?")
+    XCTAssertNil(check("Should I raise it more later?", .ask, remark: raise))
+    XCTAssertNil(check("Why do you want me to stay?", .ask, remark: stay))
+    XCTAssertEqual(check("Can you stay until Emily comes?", .ask, remark: stay),
+                   "Can you stay until Emily comes?")
+  }
+
   func testAChoiceBetweenOffersAsksForOne() {
     let call = "Should I call Emily now or after dinner?"
     XCTAssertEqual(check("I should call Emily now.", .first, remark: call),
@@ -346,6 +451,12 @@ final class ReplyCheckTests: XCTestCase {
     XCTAssertNil(check("What did the nurse say?", .ask, remark: remark, context: context))
   }
 
+  func testAMedicineQuestionStaysUnderAnAllergyQuestion() {
+    XCTAssertEqual(check("Is this medicine safe?", .ask,
+                         remark: "Are you allergic to penicillin?", context: []),
+                   "Is this medicine safe?")
+  }
+
   func testWordsThatOnlyLookMedicalAreKept() {
     let remark = "Are you comfortable?"
     for line in ["Where is my other pillow?", "Is the nursery open today?",
@@ -465,5 +576,19 @@ final class ReplyCheckTests: XCTestCase {
     XCTAssertEqual(ReplyCheck.context(history: spoken, pendingPartner: "Oh no.", facts: []),
                    ["Hello.", "I'm tired."])
     XCTAssertEqual(ReplyCheck.context(history: [], pendingPartner: nil, facts: []), [])
+  }
+
+  func testAdviceAndLeaveKeepTheirWhyQuestionAndTheirOwnNo() {
+    XCTAssertEqual(check("Why do you want to marry him?", .ask, remark: "Should I marry him?"),
+                   "Why do you want to marry him?")
+    XCTAssertEqual(check("Why do you need it?", .ask, remark: "Can I take your blood pressure?"),
+                   "Why do you need it?")
+    XCTAssertEqual(check("No, I will miss the garden.", .no, remark: "Should I sell the house?"),
+                   "No, I will miss the garden.")
+    XCTAssertEqual(check("No, I'll get cold.", .no, remark: "Should I open the window?"),
+                   "No, I'll get cold.")
+    // A clear offer still drops "Why…?" and a question that swaps places.
+    XCTAssertNil(check("Why do you want to stay?", .ask, remark: "Do you want me to stay?"))
+    XCTAssertNil(check("Should I call her now?", .ask, remark: "Should I call Emily?"))
   }
 }

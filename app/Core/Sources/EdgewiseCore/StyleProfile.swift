@@ -52,20 +52,6 @@ public enum StyleProfile {
     return "How the user talks: " + traits.joined(separator: "; ") + ". Write replies the same way."
   }
 
-  /// A few of the user's own recent sentences, newest first, for the on-device model only.
-  public static func examples(from samples: [String], limit: Int = 3) -> [String] {
-    var seen = Set<String>()
-    var result: [String] = []
-    for sample in samples.reversed() {
-      let text = sample.trimmingCharacters(in: .whitespacesAndNewlines)
-      let count = words(text).count
-      guard (2 ... 12).contains(count), seen.insert(text.lowercased()).inserted else { continue }
-      result.append(text)
-      if result.count == limit { break }
-    }
-    return result
-  }
-
   private static func words(_ text: String) -> [String] {
     text.lowercased()
       .replacingOccurrences(of: "’", with: "'")

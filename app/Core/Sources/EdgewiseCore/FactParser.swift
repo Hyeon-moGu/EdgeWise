@@ -502,6 +502,16 @@ public enum FactParser {
       || words(source).contains(where: isShortContentWord)
   }
 
+  /// What is mined for facts from what the user said in answer to `partner`, or nil.
+  ///
+  /// Typed words count in full. A model wrote a tile, so picking it only confirms what was
+  /// asked, as "Yes."; after a choice or an open question a bare yes confirms nothing.
+  public static func toMine(_ said: String, typed: Bool, answering partner: String) -> String? {
+    if typed { return said.isEmpty ? nil : said }
+    let kind = RemarkKind.classify(partner)
+    return kind != .choice && kind != .open && affirms(said) ? "Yes." : nil
+  }
+
   /// Whether the reply opens by agreeing and does not take it back; when in doubt, false.
   ///
   /// "Yes" agrees wherever it opens the reply; other words only as the whole first clause, so

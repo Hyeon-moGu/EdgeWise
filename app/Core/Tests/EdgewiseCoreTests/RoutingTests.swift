@@ -247,4 +247,149 @@ final class DraftPromptTests: XCTestCase {
     XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.hasPrefix("Other person:")
       || $0.hasPrefix("The user said:") }.count, 4)
   }
+
+  func testOnlyARequestMeantForTheCloudIsToldNotToInvent() {
+    let rule = "Do not add symptoms, medicines, people or events"
+    let different = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
+                                     privateFactsRelevant: false, askedForDifferent: true,
+                                     hint: false)!
+    XCTAssertEqual(different.first, .cloudThenDevice)
+    XCTAssertTrue(DraftPrompt.text(request(facts: [tea]), for: different.first, in: different)
+      .contains(rule))
+    let usual = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
+                                 privateFactsRelevant: false, askedForDifferent: false,
+                                 hint: false)!
+    XCTAssertEqual(usual.first, .deviceThenCloud)
+    XCTAssertFalse(DraftPrompt.text(request(facts: [tea]), for: usual.first, in: usual)
+      .contains(rule))
+    let device = RoutePlan.decide(onDeviceAvailable: true, cloudAllowed: true,
+                                  privateFactsRelevant: true, askedForDifferent: false,
+                                  hint: false)!
+    XCTAssertFalse(DraftPrompt.text(request(facts: [tea]), for: .device, in: device)
+      .contains(rule))
+  }
+}
+
+final class HintPrivacyTests: XCTestCase {
+  private let sample: [MemoryFact] = [
+    MemoryFact(text: "Name is Sam, a retired high school history teacher.", tier: .shareable),
+    MemoryFact(text: "Has a daughter named Emily who visits on Sundays.", tier: .shareable),
+    MemoryFact(text: "Loves the Seattle Mariners and watches every game.", tier: .shareable),
+    MemoryFact(text: "Prefers tea over coffee.", tier: .shareable),
+    MemoryFact(text: "Was diagnosed with ALS two years ago.", tier: .deviceOnly),
+    MemoryFact(text: "Takes riluzole twice a day.", tier: .deviceOnly),
+    MemoryFact(text: "Gets tired in the late afternoon.", tier: .deviceOnly),
+  ]
+
+  /// The plan for a hint, with facts picked and narrowed as the app does: up to four for the
+  /// remark and the hint, then up to two for the hint.
+  private func plan(remark: String, hint: String, facts all: [MemoryFact])
+    -> (plan: RoutePlan, request: DraftRequest) {
+    let picked = FactRanker.relevant(to: remark + " " + hint, in: all)
+    let request = DraftRequest(
+      history: [Turn(speaker: .partner, text: remark)], pendingPartner: nil,
+      facts: FactRanker.relevant(to: hint, in: picked, limit: 2),
+      reminder: HintExpansion.request(for: hint, answering: remark), isHint: true,
+      hintNamesPrivateFact: FactRanker.namesDeviceOnlyFact(hint, in: all))
+    let plan = RoutePlan.decide(for: request, onDeviceAvailable: true, cloudAllowed: true,
+                                askedForDifferent: false)!
+    return (plan, request)
+  }
+
+  private func cloudPrompts(_ made: (plan: RoutePlan, request: DraftRequest)) -> [String] {
+    made.plan.steps.filter(\.mayReachCloud).map {
+      DraftPrompt.text(made.request, for: $0, in: made.plan)
+    }
+  }
+
+  func testAHintNamingAPrivateFactLeftOutByTheLimitStaysOnTheDevice() {
+    let dinner = sample + [
+      MemoryFact(text: "Likes dinner at six.", tier: .shareable),
+      MemoryFact(text: "Dinner is usually soup.", tier: .shareable),
+      MemoryFact(text: "Eats dinner in the kitchen.", tier: .shareable),
+      MemoryFact(text: "Wants pasta for dinner on Fridays.", tier: .shareable),
+      MemoryFact(text: "Does not want fish for dinner.", tier: .shareable),
+    ]
+    let made = plan(remark: "What do you want for dinner tonight?", hint: "ALS", facts: dinner)
+    XCTAssertFalse(made.request.hasPrivateFacts, "the limit is meant to have dropped the fact")
+    XCTAssertEqual(made.plan, RoutePlan(first: .device, fallback: nil, reason: .privateFacts))
+    XCTAssertTrue(cloudPrompts(made).isEmpty)
+    XCTAssertFalse(cloudPrompts(made).contains { $0.contains("ALS") })
+  }
+
+  func testAHintNamingAPersonWithAPrivateFactStaysOnTheDevice() {
+    let emily = sample + [
+      MemoryFact(text: "Emily lives in Portland.", tier: .shareable),
+      MemoryFact(text: "Emily works as a nurse.", tier: .shareable),
+      MemoryFact(text: "Emily is going through a divorce.", tier: .deviceOnly),
+    ]
+    let made = plan(remark: "What do you want for dinner?", hint: "Emily", facts: emily)
+    XCTAssertEqual(made.plan, RoutePlan(first: .device, fallback: nil, reason: .privateFacts))
+    XCTAssertTrue(cloudPrompts(made).isEmpty)
+  }
+
+  func testAHintNamingNoPrivateFactAsksTheCloudFirst() {
+    let made = plan(remark: "Do you want to come to the clinic with me tomorrow?",
+                    hint: "morning", facts: sample)
+    XCTAssertFalse(made.request.touchesPrivateFacts)
+    XCTAssertEqual(made.plan, RoutePlan(first: .cloudThenDevice, fallback: .device,
+                                        reason: .hint))
+    XCTAssertFalse(cloudPrompts(made).contains { prompt in
+      ["ALS", "riluzole", "tired"].contains { prompt.contains($0) }
+    })
+  }
+
+  func testOnlyDeviceOnlyFactsCountAsNamed() {
+    XCTAssertTrue(FactRanker.namesDeviceOnlyFact("riluzole", in: sample))
+    XCTAssertTrue(FactRanker.namesDeviceOnlyFact("ALS", in: sample))
+    XCTAssertFalse(FactRanker.namesDeviceOnlyFact("Emily", in: sample))
+    XCTAssertFalse(FactRanker.namesDeviceOnlyFact("morning", in: sample))
+  }
+
+  func testRepliesShownFromAPrivateHintAreNotNamedToTheCloud() {
+    let remark = "Is there anything you need from the pharmacy?"
+    var shown = ShownReplies()
+    shown.record(["I need more riluzole, please.", "Is my riluzole ready?"], askedForMore: false,
+                 drawOnPrivateFacts: true)
+    // More, then Yes: the hint is gone, the replies it brought are still to be avoided.
+    let asked = ReplyRequest(history: [Turn(speaker: .partner, text: remark)],
+                             pendingPartner: nil, kind: .yesNo, direction: .yes, hint: nil,
+                             facts: FactRanker.relevant(to: remark, in: sample),
+                             avoid: shown.toAvoid(askedForMore: true),
+                             avoidDrawsOnPrivateFacts: shown.drawOnPrivateFacts)
+    let plan = RoutePlan.decide(for: asked.draft, onDeviceAvailable: true, cloudAllowed: true,
+                                askedForDifferent: false)!
+    for step in plan.steps where step.mayReachCloud {
+      XCTAssertFalse(DraftPrompt.text(asked.draft, for: step, in: plan).contains("riluzole"))
+    }
+    XCTAssertTrue(DraftPrompt.text(asked.draft, for: .device, in: plan).contains("riluzole"))
+  }
+
+  func testAPrivateHintStaysOnTheDeviceWhenHintsAreDraftedLikeOtherRequests() {
+    let request = DraftRequest(history: [Turn(speaker: .partner, text: "What do you need?")],
+                               pendingPartner: nil, facts: [], reminder: "riluzole",
+                               isHint: true, hintNamesPrivateFact: true)
+    for different in [false, true] {
+      XCTAssertEqual(RoutePlan.decide(for: request, onDeviceAvailable: true, cloudAllowed: true,
+                                      askedForDifferent: different, hintAsksCloudFirst: false),
+                     RoutePlan(first: .device, fallback: nil, reason: .privateFacts))
+    }
+  }
+
+  func testADeviceOnlyDraftThatSawAPrivateLineIsPrivateToo() {
+    // With the cloud off, the device sees a line said from a private fact and can repeat it.
+    let history = [
+      Turn(speaker: .partner, text: "Did you take your medicine?"),
+      Turn(speaker: .user, text: "Yes, I took my riluzole.", staysOnDevice: true),
+      Turn(speaker: .partner, text: "Okay. Anything else you need?"),
+    ]
+    let request = DraftRequest(history: history, pendingPartner: nil, facts: [], reminder: "")
+    XCTAssertTrue(DraftPrompt.drawsOnPrivateFacts(request, for: .device))
+    XCTAssertFalse(DraftPrompt.drawsOnPrivateFacts(request, for: .deviceThenCloud))
+    let avoided = DraftRequest(history: [], pendingPartner: nil, facts: [],
+                               avoid: ["I need more riluzole."], avoidDrawsOnPrivateFacts: true,
+                               reminder: "")
+    XCTAssertTrue(DraftPrompt.drawsOnPrivateFacts(avoided, for: .device))
+    XCTAssertFalse(DraftPrompt.drawsOnPrivateFacts(avoided, for: .cloud))
+  }
 }

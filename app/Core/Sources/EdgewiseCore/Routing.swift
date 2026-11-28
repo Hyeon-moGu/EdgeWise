@@ -102,11 +102,11 @@ public struct RoutePlan: Equatable, Sendable {
     }
     guard onDeviceAvailable else {
       // The SDK's hybrid model moves to the cloud on its own; the fallback is one more cloud
-      // request if that draft is unusable.
+      // request if that draft is unusable. A hint goes too, without a device-only fact.
       return RoutePlan(first: .deviceThenCloud, fallback: .cloud, reason: .noOnDeviceModel)
     }
-    // A hint that touches a device-only fact stays on the device, with no cloud fallback:
-    // the typed words would name the fact even with the fact itself left out.
+    // With a model on the device, a hint that touches a device-only fact stays there, with no
+    // cloud fallback: the typed words would name the fact even with the fact left out.
     if hint, privateFactsRelevant {
       return RoutePlan(first: .device, fallback: nil, reason: .privateFacts)
     }
@@ -118,6 +118,22 @@ public struct RoutePlan: Equatable, Sendable {
       return RoutePlan(first: .device, fallback: .cloud, reason: .privateFacts)
     }
     return RoutePlan(first: .deviceThenCloud, fallback: .cloud, reason: .usual)
+  }
+
+  /// Decides where `request` runs, with `privateFactsRelevant` taken from the request itself.
+  ///
+  /// - Parameter hintAsksCloudFirst: false drafts a hint like any other request.
+  public static func decide(for request: DraftRequest, onDeviceAvailable: Bool,
+                            cloudAllowed: Bool, askedForDifferent: Bool,
+                            hintAsksCloudFirst: Bool = true) -> RoutePlan? {
+    // A hint that names a device-only fact stays on the device however hints are routed.
+    if request.isHint, request.touchesPrivateFacts, onDeviceAvailable, cloudAllowed {
+      return RoutePlan(first: .device, fallback: nil, reason: .privateFacts)
+    }
+    return decide(onDeviceAvailable: onDeviceAvailable, cloudAllowed: cloudAllowed,
+                  privateFactsRelevant: request.touchesPrivateFacts,
+                  askedForDifferent: askedForDifferent,
+                  hint: request.isHint && hintAsksCloudFirst)
   }
 
   /// Why the replies came from `source` once `step` had run.
@@ -159,20 +175,31 @@ public struct DraftRequest: Sendable {
   /// Whether the request builds sentences on a hint. Such a request gets the cloud's history
   /// length and, on the device, leaves out the replies to avoid.
   public var isHint: Bool
+  /// Whether the hint shares a word with a device-only fact, among all remembered facts
+  /// (`FactRanker.namesDeviceOnlyFact`), even one left out of `facts`.
+  public var hintNamesPrivateFact: Bool
+  /// Whether a reply in `avoid` was drafted with a device-only fact in view.
+  public var avoidDrawsOnPrivateFacts: Bool
 
   public init(history: [Turn], pendingPartner: String?, facts: [MemoryFact],
-              avoid: [String] = [], reminder: String,
-              isHint: Bool = false) {
+              avoid: [String] = [], avoidDrawsOnPrivateFacts: Bool = false, reminder: String,
+              isHint: Bool = false, hintNamesPrivateFact: Bool = false) {
     self.history = history
     self.pendingPartner = pendingPartner
     self.facts = facts
     self.avoid = avoid
     self.reminder = reminder
     self.isHint = isHint
+    self.hintNamesPrivateFact = hintNamesPrivateFact
+    self.avoidDrawsOnPrivateFacts = avoidDrawsOnPrivateFacts
   }
 
   /// Whether a device-only fact is among the facts.
   public var hasPrivateFacts: Bool { facts.contains { $0.tier == .deviceOnly } }
+
+  /// Whether a device-only fact bears on this request: one is among the facts, or the hint
+  /// names one.
+  public var touchesPrivateFacts: Bool { hasPrivateFacts || hintNamesPrivateFact }
 }
 
 /// Writes the text of every request for replies, so what may reach Gemini is decided, and
@@ -206,6 +233,20 @@ public enum DraftPrompt {
     step.mayReachCloud ? request.facts.filter { $0.tier == .deviceOnly }.count : 0
   }
 
+  /// Whether replies drafted by `step` may carry a device-only fact: one went with the
+  /// request, the hint named one, or, on the device alone, a line that stays on the device or
+  /// a reply to avoid was drafted from one. Whichever of them is said stays out of later
+  /// requests to the cloud (`Turn.staysOnDevice`).
+  public static func drawsOnPrivateFacts(_ request: DraftRequest,
+                                         for step: RoutePlan.Step) -> Bool {
+    if request.hintNamesPrivateFact
+      || facts(request, for: step).contains(where: { $0.tier == .deviceOnly }) {
+      return true
+    }
+    return !step.mayReachCloud
+      && (request.avoidDrawsOnPrivateFacts || request.history.contains(where: \.staysOnDevice))
+  }
+
   /// The text of the request `step` sends.
   public static func text(_ request: DraftRequest, for step: RoutePlan.Step,
                           in plan: RoutePlan) -> String {
@@ -230,11 +271,15 @@ public enum DraftPrompt {
       let joined = request.avoid.joined(separator: " | ")
       if !cloud {
         if !request.isHint { lines.append("The user wants different replies from these: \(joined)") }
-      } else if !request.hasPrivateFacts {
+      } else if !request.touchesPrivateFacts, !request.avoidDrawsOnPrivateFacts {
         lines.append(plan.expectsCloud(step)
           ? "Do not repeat these earlier suggestions: \(joined)"
           : "The user wants different replies from these: \(joined)")
       }
+    }
+    if plan.expectsCloud(step) {
+      lines.append("Do not add symptoms, medicines, people or events that the conversation "
+        + "and the notes do not mention.")
     }
     lines.append(request.reminder)
     return lines.joined(separator: "\n")

@@ -4,6 +4,8 @@ import Foundation
 public enum ReplyParser {
   /// The replies in a model's numbered lines ("2. Not today, thanks."), each checked by
   /// `ReplyCheck` for its slot. A half-written last line is left out unless `complete`.
+  /// Set answers to a greeting or an offer show while the model writes; a finished draft
+  /// with no line of the model's own kept is empty, so the next model is asked.
   ///
   /// - Parameters:
   ///   - shown: replies already offered for this remark, whose wording must not come back.
@@ -30,6 +32,17 @@ public enum ReplyParser {
         replies.append(Reply(text: answer, role: roles[slot], slot: slot))
       }
     }
+    // An offer such as "Do you want me to …?" is accepted or declined with thanks; the model
+    // tends to have the user take the offer on. Once anything was shown, "Different replies"
+    // brings the model's own lines.
+    if roles == RemarkKind.yesNo.roles, shownKeys.isEmpty, ReplyCheck.invitesThanks(remark) {
+      for (slot, answer) in offerAnswers.enumerated() {
+        seenSlots.insert(slot)
+        seenTexts.insert(answer.lowercased())
+        replies.append(Reply(text: answer, role: roles[slot], slot: slot))
+      }
+    }
+    var keptLines = 0
     for line in lines {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       guard let digit = trimmed.first?.wholeNumberValue, (1 ... 4).contains(digit) else {
@@ -53,6 +66,7 @@ public enum ReplyParser {
                                              context: context) else { continue }
       guard !checked.isEmpty, !wasShown(checked, role: role, in: shownKeys),
             !looksLikeRefusal(checked) else { continue }
+      keptLines += 1
       // Only once two replies are kept, so this never turns a usable draft into a failed one.
       if replies.count >= 2, replies.contains(where: {
         $0.role == role && ReplyCheck.isNearDuplicate($0.text, checked)
@@ -61,8 +75,12 @@ public enum ReplyParser {
             seenTexts.insert(checked.lowercased()).inserted else { continue }
       replies.append(Reply(text: calm(checked), role: role, slot: slot))
     }
-    return replies
+    // A refusal or an empty answer under set answers is still a failed draft.
+    return complete && keptLines == 0 ? [] : replies
   }
+
+  /// The YES and NO answers to an offer.
+  public static let offerAnswers = ["Yes, please.", "No, thank you."]
 
   /// Whether this wording was already offered, also as a hinted reply with the hint taken off
   /// by `HintExpansion`.
@@ -108,14 +126,20 @@ public enum ReplyParser {
 
   /// Fills empty slots with stand-ins once the model has finished. Needs at least two real
   /// replies: fewer means the request failed.
-  public static func filling(_ replies: [Reply], roles: [SlotRole]) -> [Reply] {
+  ///
+  /// - Parameter remark: what the replies answer; under an offer the question back moves on
+  ///   instead of asking why it was made.
+  public static func filling(_ replies: [Reply], roles: [SlotRole],
+                             remark: String? = nil) -> [Reply] {
     guard replies.count >= 2, replies.contains(where: { $0.slot != nil }) else { return replies }
     var result = replies
     var texts = Set(replies.map { normalized($0.text) })
     // After a yes-or-no question "Can you tell me more?" asks about nothing.
     let answersYesOrNo = roles.contains(.yes) && roles.contains(.no)
+    let askBack = ReplyCheck.invitesThanks(remark)
+      ? "Could you also help me with something?" : "Why do you ask?"
     for (slot, role) in roles.enumerated() where !replies.contains(where: { $0.slot == slot }) {
-      let plain = role == .ask && answersYesOrNo ? "Why do you ask?" : standIn(for: role)
+      let plain = role == .ask && answersYesOrNo ? askBack : standIn(for: role)
       guard let text = plain, texts.insert(normalized(text)).inserted else {
         continue
       }

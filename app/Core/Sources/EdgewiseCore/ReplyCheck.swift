@@ -15,8 +15,8 @@ public enum ReplyCheck {
 
   /// The line to show in a slot, or nil when it must not be shown there.
   ///
-  /// - Parameter context: from `context(history:pendingPartner:facts:)`; nil turns the
-  ///   medical check off.
+  /// - Parameter context: from `context(history:pendingPartner:facts:)`; nil turns the medical
+  ///   check off.
   public static func checked(_ text: String, role: SlotRole?, answering remark: String?,
                              context: [String]?) -> String? {
     let all = words(text)
@@ -42,6 +42,12 @@ public enum ReplyCheck {
       // A statement under the ASK label is dropped; a question without its mark still counts.
       let opener = beforeApostrophe(first)
       if !text.contains("?"), !questionStarts.contains(first), !questionStarts.contains(opener) {
+        return nil
+      }
+      // Under an offer the user is the one asked: "Should I bring it?" swaps the places. Under
+      // a clear offer "Why…?" questions a kindness; after advice it is a fair question.
+      if let verb = acceptedOffer(in: remark),
+         userDoes(verb, all) || (first == "why" && invitesThanks(remark)) {
         return nil
       }
       // Only the user knows how they feel or what they did: "Am I tired?" asks the wrong person.
@@ -86,21 +92,88 @@ public enum ReplyCheck {
 
   /// The verb of what the other person offers to do ("open" in "Should I open the window?").
   static func offeredAction(in remark: String?) -> String? {
+    offer(in: remark)?.verb
+  }
+
+  /// The offered verb and the word that puts the offer: "should", "can", "shall", "want" …
+  private static func offer(in remark: String?) -> (verb: String, opener: String)? {
     guard let remark else { return nil }
-    let all = words(RemarkKind.focus(of: remark))
+    // Clause by clause, so "Can I ask, do you want me to call her?" reads "ask" as the end
+    // of its clause.
+    var all: [String] = []
+    var clauseEnds = Set<Int>()
+    for clause in RemarkKind.focus(of: remark).components(separatedBy: clauseMarks) {
+      all += words(clause)
+      clauseEnds.insert(all.count - 1)
+    }
     for index in all.indices {
       let rest = Array(all[index...])
       if rest.count >= 3, ["should", "shall", "can", "could", "may"].contains(rest[0]),
          rest[1] == "i", index == 0 || !["what", "how", "where", "when", "who", "why"]
          .contains(all[index - 1]) {
-        return rest[2]
+        // "Could I possibly borrow it?": the verb comes after the adverb.
+        let skipped = rest.dropFirst(2).prefix { adverbs.contains($0) }.count
+        let action = Array(rest.dropFirst(2 + skipped))
+        guard let verb = action.first, verb != "not" else { return nil }
+        // "Can I ask you something?" and "Can I ask, …" ask leave to speak; "Should I ask
+        // the nurse?" offers.
+        if verb == "ask" {
+          if clauseEnds.contains(index + 2 + skipped) || action.count == 1 { continue }
+          if action[1] == "you" { return nil }
+          return (verb, rest[0])
+        }
+        // "Should I be worried?" offers nothing.
+        return notOffers.contains(verb) ? nil : (verb, rest[0])
       }
       if rest.count >= 4, ["want", "like", "need"].contains(rest[0]), rest[1] == "me",
          rest[2] == "to" {
-        return rest[3]
+        // "Does Emily want me to pick her up?" asks what someone else wants.
+        let before = all[..<index]
+        if before.contains(where: { $0.hasSuffix("n't") || $0 == "not" }) { return nil }
+        if before.contains(where: askers.contains), !before.contains("you") { return nil }
+        // "Do you want me to not tell anyone?" asks what to leave undone.
+        return rest[3] == "not" ? nil : (rest[3], rest[0])
       }
     }
     return nil
+  }
+
+  /// The offered verb when the remark is a yes-or-no offer the user accepts or declines.
+  /// Leaving is left out: "Should I go?" is not a kindness to thank someone for.
+  static func acceptedOffer(in remark: String?) -> String? {
+    guard let remark, let verb = offeredAction(in: remark), !["go", "leave"].contains(verb),
+          RemarkKind.classify(remark) == .yesNo else { return nil }
+    return verb
+  }
+
+  /// Whether the remark is an offer that thanks answer, so the YES and NO tiles can be set
+  /// before the model writes: "Do you want me to …?", "Would you like me to …?", "Need me to
+  /// …?", "Shall I …?". "Should I …?" and "Can I …?" also ask for advice or leave ("Should I
+  /// take the job?"), where "Yes, please." would be no answer.
+  public static func invitesThanks(_ remark: String?) -> Bool {
+    guard acceptedOffer(in: remark) != nil, let opener = offer(in: remark)?.opener else {
+      return false
+    }
+    return ["shall", "want", "like", "need"].contains(opener)
+  }
+
+  /// Whether the line has the user do `verb`: "I raise it", "Should I bring it?", "Why do you
+  /// want me to stay?".
+  private static func userDoes(_ verb: String, _ all: [String]) -> Bool {
+    guard !notOffers.contains(verb) else { return false }
+    let forms: Set<String> = [verb, verb + "s", verb + "ing", verb + "ed"]
+    for index in all.indices where ["i", "i'll", "me"].contains(all[index]) {
+      // "Could you help me get up?" asks the other person.
+      if all[index] == "me", index == 0 || !["want", "need", "like"].contains(all[index - 1]) {
+        continue
+      }
+      var next = index + 1
+      while next < all.count, ownModals.contains(all[next]) || ["to", "not"].contains(all[next]) {
+        next += 1
+      }
+      if next < all.count, forms.contains(all[next]) { return true }
+    }
+    return false
   }
 
   /// Whether the reply has the user do what the other person offered ("Yes, I will open
@@ -158,6 +231,18 @@ public enum ReplyCheck {
   ]
 
   private static let questionWords: Set<String> = ["why", "how", "when", "where", "what"]
+
+  /// Verbs after "Should I" or "Can I" that ask about the speaker rather than offer to act.
+  private static let notOffers: Set<String> = [
+    "be", "worry", "say", "know", "think", "feel", "wonder", "borrow", "mind", "have",
+  ]
+
+  private static let adverbs: Set<String> = ["just", "also", "possibly", "maybe", "perhaps"]
+
+  private static let clauseMarks = CharacterSet(charactersIn: ",;:—–")
+
+  /// Words that open a question about a subject: "Does Emily …", "Did the doctor …".
+  private static let askers: Set<String> = ["do", "does", "did", "would", "will"]
 
   /// Whether two replies say nearly the same thing, so the second one wastes a slot.
   ///
@@ -297,7 +382,7 @@ public enum ReplyCheck {
   private static let healthWords = medicalWords + [
     "pill", "nurse", "tablet", "pharmac", "meds", "pain", "hurt", "ache", "sick", "ill",
     "tired", "fatigue", "sleep", "slept", "breath", "swallow", "feel", "health", "appoint",
-    "wheelchair", "insurance",
+    "wheelchair", "insurance", "allerg",
   ]
 
   private static let negations: Set<String> = ["no", "not", "never", "cannot", "nothing", "nope"]
