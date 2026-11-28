@@ -6,17 +6,35 @@ import Foundation
 extension ConversationViewModel {
   /// Starts a conversation with a real person speaking, to test the whole path including the
   /// microphone. Listening starts at once, nod and shake answer, and what was heard, drafted
-  /// and said is printed. Started with `-live`.
+  /// and said is printed. Started with `-live`; `-live -access off` leaves choosing to taps
+  /// or remote commands, so an empty camera view cannot answer.
   func startLiveTest() async {
+    let arguments = ProcessInfo.processInfo.arguments
+    let handsFree = arguments.firstIndex(of: "-access")
+      .map { $0 + 1 < arguments.count && arguments[$0 + 1] == "off" } != true
     access.setMethod(.nodShake, remembered: false)
-    access.setEnabled(true, remembered: false)
+    access.setEnabled(handsFree, remembered: false)
     // `-live -askback` also tries the question offered after a yes or a no.
     access.setOffersQuestionBack(ProcessInfo.processInfo.arguments.contains("-askback"),
                                  remembered: false)
     ReplyEngine.logsRawOutput = true
+    PartnerListener.logsResults = true
     logsLiveSession = true
     if !listener.isOn { await toggleListening() }
-    print("[Live] READY, listening: \(listener.isOn)")
+    print("[Live] READY, listening: \(listener.isOn), hands-free: \(access.isEnabled), "
+      + "facts: \(memory.facts.count)")
+  }
+
+  /// Prints what the conversation screen shows, for remote test runs.
+  func logState() {
+    let route = source.map(ReplyEngine.name) ?? "none"
+    print("[Remote] state: \(isThinking ? "thinking" : "idle"), route \(route), "
+      + "reason \(routeReason?.rawValue ?? "-"), withheld \(withheldFacts), "
+      + "hint \(hint ?? "-"), notice \(notice ?? "-")")
+    for (index, reply) in replies.enumerated() {
+      print("[Remote]   \(index + 1) slot \((reply.slot ?? -1) + 1) "
+        + "\(reply.role?.title ?? "-"): \(reply.text)")
+    }
   }
 
   func logHeard(_ text: String) {

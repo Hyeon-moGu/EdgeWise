@@ -121,7 +121,7 @@ struct OnboardingView: View {
   private var privacy: some View {
     VStack(alignment: .leading, spacing: compact ? 18 : 26) {
       PageTitle(title: "On this device first",
-                subtitle: "Edgewise uses the cloud only when it has to, shows you every time it does, and lets you turn it off.",
+                subtitle: "Edgewise drafts in the cloud only when it has to, says so on every set of replies from there, and lets you turn the cloud off.",
                 compact: compact)
       VStack(alignment: .leading, spacing: 16) {
         StepRow(symbol: "lock.shield.fill", tint: Theme.tint(for: .yes),
@@ -133,7 +133,7 @@ struct OnboardingView: View {
                 title: "In the cloud, only when needed",
                 detail: "Describing a photo you take, drafting again when you ask for different replies or type a word to build on, and when the on-device model cannot draft: then the last few lines of the conversation are sent. Facts kept on this device, and what you said from them, never are.")
         StepRow(symbol: "list.bullet.rectangle.fill", tint: Theme.tint(for: .neither),
-                title: "Nothing hidden",
+                title: "See for yourself",
                 detail: "Memory shows every fact kept about you. Activity shows where your replies ran, and has the switch that turns the cloud off.")
       }
       Label(model.engine.onDeviceAvailable

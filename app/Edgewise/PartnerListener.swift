@@ -110,12 +110,33 @@ final class PartnerListener: ObservableObject {
   /// Drops microphone audio while the app itself is speaking, so it does not hear itself.
   func setPaused(_ paused: Bool) {
     pump?.setPaused(paused)
+    #if DEBUG
+      if Self.logsResults { print("[Listener] \(Self.stamp()) \(paused ? "paused" : "resumed")") }
+    #endif
   }
 
   // MARK: - Results
 
+  #if DEBUG
+    /// Prints every result from the transcriber and every pause, timed, for `-live` runs.
+    static var logsResults = false
+
+    private static let clock: DateFormatter = {
+      let formatter = DateFormatter()
+      formatter.dateFormat = "HH:mm:ss.SSS"
+      return formatter
+    }()
+
+    static func stamp() -> String { clock.string(from: Date()) }
+  #endif
+
   private func handle(text: String, isFinal: Bool) {
     let piece = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    #if DEBUG
+      if Self.logsResults {
+        print("[Listener] \(Self.stamp()) \(isFinal ? "final" : "volatile"): \(piece)")
+      }
+    #endif
     if isFinal {
       if !piece.isEmpty {
         finalized = finalized.isEmpty ? piece : finalized + " " + piece

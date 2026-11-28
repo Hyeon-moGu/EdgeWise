@@ -52,6 +52,12 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
   }
 
   func start() {
+    #if DEBUG
+      if Self.usesStillFace {
+        startStillFace()
+        return
+      }
+    #endif
     guard Self.isSupported else {
       state = .unsupported
       return
@@ -75,6 +81,9 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
     shown = nil
     #if DEBUG
       recorder.flush()
+      stillFaceLink?.invalidate()
+      stillFaceLink = nil
+      movement = nil
     #endif
     if state != .unsupported { state = .off }
   }
@@ -149,6 +158,71 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
     }
     onReading?(reading)
   }
+
+  #if DEBUG
+    // MARK: - A face for recordings
+
+    enum Movement {
+      case nod, shake
+
+      /// Keyframes as (seconds, pitch, yaw) in degrees: the movements the recogniser tests
+      /// make up, a 15 degree nod and a 15 degree shake to each side.
+      fileprivate var path: [(time: Double, pitch: Double, yaw: Double)] {
+        switch self {
+        case .nod: [(0, 0, 0), (0.22, -15, 0), (0.44, 0, 0)]
+        case .shake: [(0, 0, 0), (0.18, 0, -15), (0.486, 0, 15), (0.666, 0, 0)]
+        }
+      }
+    }
+
+    /// Launched with `-stillface`, the camera stays off and a face that is always in view and
+    /// looking straight at the screen stands in for it, so the hands-free screens can be
+    /// recorded on a device nobody sits in front of. Its readings go through `deliver`, as the
+    /// camera's do, and `perform` moves it through a nod or a shake.
+    static let usesStillFace = ProcessInfo.processInfo.arguments.contains("-stillface")
+
+    private var stillFaceLink: CADisplayLink?
+    private var movement: (kind: Movement, start: TimeInterval)?
+
+    func perform(_ kind: Movement) {
+      movement = (kind, CACurrentMediaTime())
+    }
+
+    private func startStillFace() {
+      stillFaceLink?.invalidate()
+      let link = CADisplayLink(target: self, selector: #selector(stillFaceFrame))
+      // The rate the camera delivers face anchors at.
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+      link.add(to: .main, forMode: .common)
+      stillFaceLink = link
+      yaw.reset()
+      wanted = true
+      state = .running
+    }
+
+    @objc private func stillFaceFrame(_ link: CADisplayLink) {
+      let time = link.timestamp
+      var pitch = 0.0
+      var yawAngle = 0.0
+      if let movement {
+        let elapsed = time - movement.start
+        let path = movement.kind.path
+        if let end = path.firstIndex(where: { $0.time > elapsed }), end > 0 {
+          let from = path[end - 1]
+          let to = path[end]
+          let fraction = (elapsed - from.time) / (to.time - from.time)
+          pitch = from.pitch + (to.pitch - from.pitch) * fraction
+          yawAngle = from.yaw + (to.yaw - from.yaw) * fraction
+        } else if elapsed >= path.last?.time ?? 0 {
+          self.movement = nil
+        }
+      }
+      pitch *= .pi / 180
+      yawAngle *= .pi / 180
+      deliver(time: time, forward: SIMD3(cos(pitch) * sin(yawAngle), sin(pitch),
+                                         cos(pitch) * cos(yawAngle)))
+    }
+  #endif
 }
 
 #if DEBUG

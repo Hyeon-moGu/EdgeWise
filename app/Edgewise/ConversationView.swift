@@ -191,6 +191,7 @@ struct ConversationView: View {
 
   private func prepare() {
     #if DEBUG
+      RemoteControl.handler = { line in try await runRemote(line) }
       if let name = Snapshot.requested {
         // Design-review screens show the app as it is in use, not the introduction.
         if name == "phrases" { phrasePage = 0 }
@@ -421,8 +422,8 @@ struct ConversationView: View {
         StatusChip(text: Self.listeningNotice, symbol: "ear", tint: .secondary)
       }
       if let learned = model.justLearned {
-        StatusChip(text: "Remembered: \(learned)", symbol: "person.text.rectangle",
-                   tint: .secondary)
+        StatusChip(text: "Remembered: \(learned)", symbol: "lock.fill",
+                   tint: Theme.tint(for: .yes))
           .transition(.opacity)
       }
       if let message = listenerMessage {
@@ -1114,3 +1115,117 @@ struct ConversationView: View {
     }
   }
 }
+
+#if DEBUG
+  extension ConversationView {
+    /// Runs one remote command (see `RemoteControl`) through the same calls a tap makes:
+    /// `pick N`, `different`, `more N`, `type <words>` (Write it for me), `type-open <words>`,
+    /// `type-close`, `clear-hint` (the hint's close button), `partner <text>`,
+    /// `sheet memory|memory-newest|activity|activity-tab|access|type|theirwords|intro`, `close`,
+    /// `access off|nod|tap`, `nod` and `shake` (with `-stillface`), `timing on|off`, `sample`,
+    /// `reset-sample` and `state`.
+    func runRemote(_ line: String) async throws {
+      typealias Failure = RemoteControl.Failure
+      let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+      let argument = parts.count > 1 ? parts[1] : ""
+      switch parts[0] {
+      case "pick":
+        guard let number = Int(argument), (1 ... 4).contains(number) else {
+          throw Failure("expected a tile from 1 to 4")
+        }
+        guard !waitingForThem, phrasePage == nil, !handsFreeMenu, !choosingMore,
+              case let .reply(reply) = slots[number - 1] else {
+          throw Failure("no reply in tile \(number)")
+        }
+        print("[Remote] picked \(number): \(reply.text)")
+        model.choose(reply)
+      case "different", "more":
+        let index = parts[0] == "different" ? 3 : Int(argument).map { $0 - 1 }
+        guard let index, Self.moreOrder.indices.contains(index) else {
+          throw Failure("expected a choice from 1 to \(Self.moreOrder.count)")
+        }
+        guard model.canAskForMore, phrasePage == nil else { throw Failure("More is off now") }
+        choosingMore = true
+        try await Task.sleep(for: .milliseconds(600))
+        guard choosingMore else { throw Failure("the More tiles closed") }
+        choosingMore = false
+        model.steer(Self.moreOrder[index])
+      case "type", "type-open":
+        guard !argument.isEmpty else { throw Failure("expected words") }
+        TypeToSpeakView.prefill = argument
+        sheet = .typeToSpeak
+        guard parts[0] == "type" else { return }
+        try await Task.sleep(for: .seconds(1.2))
+        model.expand(argument)
+        sheet = nil
+      case "type-close":
+        sheet = nil
+      case "clear-hint":
+        model.clearHint()
+      case "partner":
+        guard !argument.isEmpty else { throw Failure("expected their words") }
+        sheet = .partnerWords
+        try await Task.sleep(for: .seconds(0.8))
+        model.partnerSaid(argument)
+        sheet = nil
+      case "sheet":
+        switch argument {
+        case "memory": sheet = .memory
+        case "memory-newest":
+          RemoteControl.showsNewestFact = true
+          sheet = .memory
+        case "activity":
+          RemoteControl.opensActivity = true
+          sheet = .memory
+        case "activity-tab":
+          NotificationCenter.default.post(name: RemoteControl.showActivityTab, object: nil)
+        case "access": sheet = .access
+        case "type": sheet = .typeToSpeak
+        case "theirwords": sheet = .partnerWords
+        case "intro": showOnboarding = true
+        default: throw Failure("unknown sheet")
+        }
+      case "close":
+        sheet = nil
+        showOnboarding = false
+        RemoteControl.opensActivity = false
+        RemoteControl.showsNewestFact = false
+      case "access":
+        switch argument {
+        case "off": model.access.setEnabled(false, remembered: false)
+        case "nod", "tap":
+          model.access.setMethod(argument == "nod" ? .nodShake : .tapScan, remembered: false)
+          model.access.setEnabled(true, remembered: false)
+        default: throw Failure("expected off, nod or tap")
+        }
+      case "nod", "shake":
+        guard FaceSwitch.usesStillFace, model.access.faceSwitch.state == .running else {
+          throw Failure("needs nod and shake on and a launch with -stillface")
+        }
+        let before = model.access.lastRecognised?.at
+        model.access.faceSwitch.perform(parts[0] == "nod" ? .nod : .shake)
+        // The movement, then the pause after it in which the recogniser decides.
+        try await Task.sleep(for: .seconds(1))
+        guard let seen = model.access.lastRecognised, seen.at != before,
+              seen.signal == (parts[0] == "nod" ? .yes : .no) else {
+          throw Failure("not recognised")
+        }
+      case "timing":
+        guard ["on", "off"].contains(argument) else { throw Failure("expected on or off") }
+        showRouteDetails = argument == "on"
+      case "sample":
+        model.memory.loadSampleProfile()
+        print("[Remote] facts: \(model.memory.facts.count)")
+      case "reset-sample":
+        // Clears Memory, then loads only the sample profile.
+        model.memory.remove(at: IndexSet(model.memory.facts.indices))
+        model.memory.loadSampleProfile()
+        print("[Remote] facts: \(model.memory.facts.count)")
+      case "state":
+        model.logState()
+      default:
+        throw Failure("unknown command")
+      }
+    }
+  }
+#endif

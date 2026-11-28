@@ -12,8 +12,9 @@ struct Suggestion {
   let factsUsed: Int
   /// Why the replies came from `source`.
   let reason: RouteReason
-  /// True when a device-only fact was in the request these replies were drafted from, so
-  /// whichever of them is said stays out of later requests to the cloud.
+  /// True when a device-only fact was in the request these replies were drafted from, or
+  /// the hint named one, so whichever of them is said stays out of later requests to the
+  /// cloud.
   var drawsOnPrivateFacts = false
   /// What the model wrote, before any check; for the debug evaluation.
   var rawText = ""
@@ -27,9 +28,10 @@ struct Suggestion {
 ///
 /// `RoutePlan` decides where a request runs and `DraftPrompt` what it carries:
 /// - An ordinary draft: `HybridModel`, on-device Apple model first, Gemini behind it. With a
-///   device-only fact relevant, the on-device model alone.
+///   device-only fact relevant, the on-device model first, then Gemini without the fact.
 /// - After "Different replies" or a hint: Gemini first, the on-device model behind it, since
-///   the user has said the on-device draft is not what they mean.
+///   the user has said the on-device draft is not what they mean. A hint that names a
+///   device-only fact stays on the device.
 /// - A request that may reach Gemini never carries a device-only fact.
 /// - With the cloud turned off (`cloudAllowed`), nothing goes to Gemini.
 ///
@@ -50,8 +52,6 @@ final class ReplyEngine: @unchecked Sendable {
   func setStyle(summary: String?) {
     styleLock.withLock { styleSummary = summary }
   }
-
-  private static let minimumUsableReplies = 2
 
   // Debug switches; constants in release, so nothing can print what the models wrote.
   #if DEBUG
@@ -114,10 +114,23 @@ final class ReplyEngine: @unchecked Sendable {
   /// A stable FNV-1a code for the wording of every request, to tell evaluation runs apart.
   static var requestFingerprint: String {
     let kinds: [RemarkKind] = [.yesNo, .choice, .open, .statement, .scene]
+    // The fixed lines of a request around the conversation, as each model is sent them.
+    let sample = DraftRequest(
+      history: [Turn(speaker: .partner, text: "Remark?"), Turn(speaker: .user, text: "Reply."),
+                Turn(speaker: .scene, text: "Scene.")],
+      pendingPartner: "More?", facts: [MemoryFact(text: "Fact.", tier: .shareable)],
+      avoid: ["Shown."], reminder: "")
+    let different = RoutePlan(first: .cloudThenDevice, fallback: .device,
+                              reason: .askedForDifferent)
+    let usual = RoutePlan(first: .deviceThenCloud, fallback: .cloud, reason: .usual)
     let parts = [conversationInstructions, memoryInstructions,
-                 HintExpansion.request(for: "word", answering: "Remark?")]
-      + kinds.map { formatReminder(for: $0, answering: "Remark?") }
-      + Direction.allCases.map { formatReminder(for: $0, answering: "Remark?") }
+                 HintExpansion.request(for: "word", answering: "Remark?"),
+                 DraftPrompt.text(sample, for: .cloudThenDevice, in: different),
+                 DraftPrompt.text(sample, for: .deviceThenCloud, in: usual),
+                 DraftPrompt.text(sample, for: .device, in: usual),
+                 DraftPrompt.photoInstructions, DraftPrompt.photo(history: [])]
+      + kinds.map { DraftPrompt.reminder(for: $0, answering: "Remark?") }
+      + Direction.allCases.map { DraftPrompt.reminder(for: $0, answering: "Remark?") }
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for byte in parts.joined(separator: "\n").utf8 {
       hash ^= UInt64(byte)
@@ -125,23 +138,6 @@ final class ReplyEngine: @unchecked Sendable {
     }
     return String(hash, radix: 16)
   }
-
-  /// The format line closing every request, quoting the remark: without it the on-device
-  /// model echoes the other person, answers in one word or answers an earlier question.
-  private static func formatReminder(for kind: RemarkKind, answering remark: String?) -> String {
-    "Give four replies the user could say\(target(remark)), numbered 1 to 4, one per line: \(kind.slotMeanings) \(sentenceRule)"
-  }
-
-  private static func formatReminder(for direction: Direction, answering remark: String?)
-    -> String {
-    "Give four different replies the user could say\(target(remark)), numbered 1 to 4, one per line, all of this kind: \(direction.kind). \(sentenceRule)"
-  }
-
-  private static func target(_ remark: String?) -> String {
-    remark.map { " to \"\(RemarkKind.focus(of: $0))\"" } ?? ""
-  }
-
-  private static let sentenceRule = "Each is a full sentence of 3 to 10 words."
 
   private static let memoryInstructions = """
   You note lasting facts that a person states about themselves. Use only the words of the \
@@ -159,15 +155,18 @@ final class ReplyEngine: @unchecked Sendable {
   /// one carries nothing from the conversation.
   func prepare() async {
     if cloudAllowed {
-      Task.detached { [self] in
+      // Made here, so the lazy client is not first touched from two tasks at once.
+      let ai = self.ai
+      let model = cloudModel(timeout: Self.cloudPhotoTimeout)
+      Task.detached {
         let start = ContinuousClock.now
-        let session = ai.generativeModelSession(model: cloudModel(timeout: Self.cloudPhotoTimeout),
-                                                instructions: "Reply with one word.")
+        let session = ai.generativeModelSession(model: model, instructions: "Reply with one word.")
         do {
           _ = try await session.respond(to: "Reply with the single word: ready")
           print("[ReplyEngine] cloud model ready: \(String(format: "%.1f", Self.elapsed(since: start))) s")
         } catch {
-          print("[ReplyEngine] cloud model not reached after \(String(format: "%.1f", Self.elapsed(since: start))) s: \(String(describing: error).prefix(120))")
+          let seconds = String(format: "%.1f", Self.elapsed(since: start))
+          print("[ReplyEngine] cloud model not reached after \(seconds) s: \(Self.logged(error))")
         }
       }
     }
@@ -182,8 +181,8 @@ final class ReplyEngine: @unchecked Sendable {
 
   /// The drafting instructions plus, when known, how the user talks.
   private func instructions() -> String {
-    let summary = styleLock.withLock { styleSummary }
-    return [Self.conversationInstructions, summary].compactMap { $0 }.joined(separator: "\n")
+    DraftPrompt.instructions(Self.conversationInstructions,
+                             style: styleLock.withLock { styleSummary })
   }
 
   // MARK: - Reply suggestions
@@ -195,37 +194,26 @@ final class ReplyEngine: @unchecked Sendable {
   ///   - direction: The single kind of reply the user asked for, or nil for the usual slots.
   ///   - hint: Words the user typed for what they mean; every reply is built on them.
   ///   - avoid: Replies already shown for this turn.
+  ///   - hintNamesPrivateFact: The hint shares a word with a device-only fact, of all facts.
+  ///   - hintAnswers: The remark the hint answers.
+  ///   - avoidDrawsOnPrivateFacts: A reply in `avoid` was drafted with a device-only fact.
   func suggest(history: [Turn], pendingPartner: String?, kind: RemarkKind,
                direction: Direction?, hint: String? = nil, askedForDifferent: Bool = false,
-               facts: [MemoryFact], avoid: [String],
+               facts: [MemoryFact], hintNamesPrivateFact: Bool = false,
+               hintAnswers: String? = nil, avoid: [String],
+               avoidDrawsOnPrivateFacts: Bool = false,
                onPartial: @escaping @MainActor ([Reply]) -> Void) async throws -> Suggestion {
     try await gate.enqueue { [self] in
       let start = ContinuousClock.now
-      let remark = pendingPartner ?? history.last { $0.speaker == .partner }?.text
-      let roles: [SlotRole]
-      let reminder: String
-      let requestFacts: [MemoryFact]
-      if let hint {
-        roles = Array(repeating: .hinted, count: 4)
-        reminder = HintExpansion.request(for: hint, answering: remark)
-        // Only facts about what the hint names: facts placed just before the request pull
-        // every sentence towards them and away from the question.
-        requestFacts = FactRanker.relevant(to: hint, in: facts, limit: 2)
-      } else {
-        roles = direction.map { Array(repeating: $0.role, count: 4) } ?? kind.roles
-        // A photo is talked about, not answered; anything else quotes what is answered.
-        let answering = kind == .scene ? nil : remark
-        reminder = direction.map { Self.formatReminder(for: $0, answering: answering) }
-          ?? Self.formatReminder(for: kind, answering: answering)
-        requestFacts = facts
-      }
-      let request = DraftRequest(history: history, pendingPartner: pendingPartner,
-                                 facts: requestFacts,
-                                 avoid: avoid, reminder: reminder, isHint: hint != nil)
+      let asked = ReplyRequest(history: history, pendingPartner: pendingPartner, kind: kind,
+                               direction: direction, hint: hint, facts: facts,
+                               hintNamesPrivateFact: hintNamesPrivateFact,
+                               hintAnswers: hintAnswers, avoid: avoid,
+                               avoidDrawsOnPrivateFacts: avoidDrawsOnPrivateFacts)
+      let request = asked.draft
       guard let plan = RoutePlan.decide(
-        onDeviceAvailable: onDeviceAvailable, cloudAllowed: cloudAllowed,
-        privateFactsRelevant: request.hasPrivateFacts, askedForDifferent: askedForDifferent,
-        hint: hint != nil && !Self.hintsStayOnDevice
+        for: request, onDeviceAvailable: onDeviceAvailable, cloudAllowed: cloudAllowed,
+        askedForDifferent: askedForDifferent, hintAsksCloudFirst: !Self.hintsStayOnDevice
       ) else { throw EngineError.cloudOff }
 
       for step in plan.steps {
@@ -234,25 +222,23 @@ final class ReplyEngine: @unchecked Sendable {
         do {
           let limit = step == .cloudThenDevice || step == .cloud ? Self.cloudStepLimit : nil
           let (replies, source, raw) = try await Self.within(limit) { [self] in
-            try await draft(request, step: step, plan: plan, roles: roles, remark: remark,
-                            hint: hint, onPartial: onPartial)
+            try await draft(asked, step: step, plan: plan, onPartial: onPartial)
           }
-          let usable = hint == nil ? replies.count >= Self.minimumUsableReplies : !replies.isEmpty
-          if usable {
+          if asked.isUsable(replies) {
             return Suggestion(replies: replies, source: source,
                               seconds: Self.elapsed(since: start),
                               withheldFacts: DraftPrompt.withheld(request, for: step),
                               factsUsed: DraftPrompt.facts(request, for: step).count,
                               reason: plan.reason(after: step, ranOn: source),
-                              drawsOnPrivateFacts: DraftPrompt.facts(request, for: step)
-                                .contains { $0.tier == .deviceOnly },
+                              drawsOnPrivateFacts: DraftPrompt.drawsOnPrivateFacts(
+                                request, for: step),
                               rawText: raw,
                               sentFacts: DraftPrompt.facts(request, for: step).map(\.text))
           }
           print("[ReplyEngine] \(step) request declined")
         } catch {
           if Task.isCancelled { throw CancellationError() }
-          print("[ReplyEngine] \(step) request failed: \(String(describing: error).prefix(160))")
+          print("[ReplyEngine] \(step) request failed: \(Self.logged(error))")
         }
       }
       throw plan.reason == .cloudOff ? EngineError.cloudOff : EngineError.noUsableReplies
@@ -278,10 +264,11 @@ final class ReplyEngine: @unchecked Sendable {
   }
 
   /// Sends one request to the models `step` allows and parses the answer as it streams.
-  private func draft(_ request: DraftRequest, step: RoutePlan.Step, plan: RoutePlan,
-                     roles: [SlotRole], remark: String?, hint: String?,
+  private func draft(_ asked: ReplyRequest, step: RoutePlan.Step, plan: RoutePlan,
                      onPartial: @escaping @MainActor ([Reply]) -> Void) async throws
     -> (replies: [Reply], source: ReplySource, raw: String) {
+    let request = asked.draft
+    let (roles, remark, hint) = (asked.roles, asked.remark, asked.hint)
     let model: any LanguageModelProvider
     switch step {
     case .device: model = onDeviceModel()
@@ -315,7 +302,13 @@ final class ReplyEngine: @unchecked Sendable {
     // A cancelled stream ends instead of throwing. Without this check the half-written answer
     // would count as declined, and another model would be asked for a draft nobody awaits.
     try Task.checkCancellation()
-    let source: ReplySource = step == .device ? .onDevice : Self.source(of: version)
+    let source = ReplySource(after: step, modelVersion: version)
+    #if DEBUG
+      if step == .cloudThenDevice, source == .onDevice {
+        let wait = Int(Self.cloudReplyTimeout)
+        print("[ReplyEngine] Gemini silent past \(wait) s; HybridModel answered on the device")
+      }
+    #endif
     if Self.logsRawOutput {
       // An odd reply is often a sent fact pushed into an answer it has nothing to do with.
       let sent = DraftPrompt.facts(request, for: step).map(\.text)
@@ -325,14 +318,15 @@ final class ReplyEngine: @unchecked Sendable {
     }
     let parsed = ReplyParser.parse(text, roles: roles, echoOf: remark, excluding: request.avoid,
                                    context: context, complete: true)
-    return (Self.finished(parsed, roles: roles, hint: hint), source, text)
+    return (Self.finished(parsed, roles: roles, remark: remark, hint: hint), source, text)
   }
 
   /// The replies to show once the model has finished: for a hint only those built on it;
   /// otherwise every slot, with a plain stand-in where the model's line was unusable.
-  private static func finished(_ parsed: [Reply], roles: [SlotRole], hint: String?) -> [Reply] {
+  private static func finished(_ parsed: [Reply], roles: [SlotRole], remark: String?,
+                               hint: String?) -> [Reply] {
     if let hint { return HintExpansion.built(on: hint, from: parsed, complete: true) }
-    return ReplyParser.filling(parsed, roles: roles)
+    return ReplyParser.filling(parsed, roles: roles, remark: remark)
   }
 
   // MARK: - Photo (cloud only)
@@ -343,26 +337,12 @@ final class ReplyEngine: @unchecked Sendable {
     -> (scene: String, suggestion: Suggestion) {
     guard cloudAllowed else { throw EngineError.cloudOff }
     let start = ContinuousClock.now
-    var lines: [String] = []
-    if history.contains(where: { !$0.staysOnDevice }) {
-      lines.append("Conversation so far:")
-      // Like every request to the cloud, without the lines that stay on the device.
-      lines.append(contentsOf: history.filter { !$0.staysOnDevice }
-        .suffix(DraftPrompt.cloudHistoryLines).map(DraftPrompt.promptLine))
-      lines.append("")
-    }
-    lines.append("""
-    The user took this photo to talk about what is in it with the person they are with. \
-    Describe the photo in one sentence, then write four different things the user could say \
-    about it: for example asking for something in it, commenting on it, or asking a question. \
-    First person, at most 9 words each.
-    """)
     let session = ai.generativeModelSession(
       model: cloudModel(timeout: Self.cloudPhotoTimeout),
-      instructions: "You help a person who cannot speak talk about what they are looking at."
+      instructions: DraftPrompt.photoInstructions
     )
     let photo = Self.jpegPart(image)
-    let response = try await session.respond(to: lines.joined(separator: "\n"), photo,
+    let response = try await session.respond(to: DraftPrompt.photo(history: history), photo,
                                              generating: SceneReplies.self)
     let scene = response.content.scene.trimmingCharacters(in: .whitespacesAndNewlines)
     var seen = Set<String>()
@@ -371,7 +351,9 @@ final class ReplyEngine: @unchecked Sendable {
       .filter { !$0.isEmpty && !ReplyParser.looksLikeRefusal($0) && seen.insert($0.lowercased()).inserted }
       .prefix(4)
       .map { Reply(text: ReplyParser.calm($0)) }
-    guard replies.count >= Self.minimumUsableReplies else { throw EngineError.noUsableReplies }
+    guard replies.count >= ReplyRequest.minimumUsableReplies else {
+      throw EngineError.noUsableReplies
+    }
     let suggestion = Suggestion(replies: replies, source: .cloud,
                                 seconds: Self.elapsed(since: start), withheldFacts: 0,
                                 factsUsed: 0, reason: .photo)
@@ -449,8 +431,14 @@ final class ReplyEngine: @unchecked Sendable {
                    requestOptions: RequestOptions(timeout: timeout))
   }
 
-  private static func source(of modelVersion: String) -> ReplySource {
-    modelVersion.lowercased().contains("apple") ? .onDevice : .cloud
+  /// What a log says about an error. In a release build only its type and code: an SDK
+  /// error can quote the request, and with it the conversation.
+  static func logged(_ error: Error) -> String {
+    #if DEBUG
+      String(String(describing: error).prefix(160))
+    #else
+      "\(type(of: error)) \((error as NSError).code)"
+    #endif
   }
 
   static func name(_ source: ReplySource) -> String {

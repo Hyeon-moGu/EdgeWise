@@ -12,6 +12,7 @@ struct EdgewiseApp: App {
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
       Snapshot.listenForCaptureRequests()
+      RemoteControl.listen()
       if Snapshot.requested != nil { Snapshot.logKeyboard() }
       // Scripted conversations skip the introduction.
       let arguments = ProcessInfo.processInfo.arguments
@@ -28,6 +29,7 @@ struct EdgewiseApp: App {
         .tint(Theme.tint(for: nil))
         .task {
           #if DEBUG
+            Snapshot.applyAppearance()
             if let name = Snapshot.requested {
               model.loadSnapshot(name)
               // The sheets with a text field wait for the keyboard to finish rising.

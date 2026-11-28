@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Everything the app remembers and everything it has asked a model, in plain sight.
+/// Everything the app remembers, and the recent model requests for replies, photos and facts.
 ///
 /// Memory: each fact can be deleted or moved between "stays on this device" and "may be
 /// shared with the cloud model". Activity: one line per model request, saying where it ran
@@ -46,7 +46,7 @@ struct MemoryView: View {
     self.onCloudSettingChanged = onCloudSettingChanged
     var initial = Tab.memory
     #if DEBUG
-      if Snapshot.requested == "activity" { initial = .activity }
+      if Snapshot.requested == "activity" || RemoteControl.opensActivity { initial = .activity }
     #endif
     _tab = State(initialValue: initial)
   }
@@ -64,6 +64,11 @@ struct MemoryView: View {
       }
       .navigationTitle(tab.rawValue)
       .navigationBarTitleDisplayMode(.inline)
+      #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: RemoteControl.showActivityTab)) { _ in
+          tab = .activity
+        }
+      #endif
       .toolbar {
         ToolbarItem(placement: .principal) {
           Picker("View", selection: $tab) {
@@ -82,6 +87,19 @@ struct MemoryView: View {
   // MARK: - Memory
 
   private var memoryList: some View {
+    ScrollViewReader { proxy in
+      factList
+      #if DEBUG
+        .task {
+          guard RemoteControl.showsNewestFact, let newest = store.facts.last else { return }
+          try? await Task.sleep(for: .milliseconds(500))
+          withAnimation { proxy.scrollTo(newest.id, anchor: .center) }
+        }
+      #endif
+    }
+  }
+
+  private var factList: some View {
     List {
       Section {
         HStack(spacing: 12) {
@@ -260,7 +278,7 @@ struct MemoryView: View {
         : "Off: nothing is sent to a cloud model. This device has no on-device model, so no replies can be drafted; saved phrases and typing still work."
     }
     return cloudAllowed
-      ? "On: replies are drafted on this device first. Google's Gemini model is asked when you choose Different replies, when you type a word or two for a reply, when you take a photo with Look, and when the on-device model cannot answer. It is sent the last few lines of the conversation and the facts you allowed; facts kept on this device are never sent. Each time, the screen says where and why."
+      ? "On: replies are drafted on this device first. Google's Gemini model is asked when you choose Different replies, when you type a word or two for a reply, when you take a photo with Look, and when the on-device model cannot answer. It is sent the last few lines of the conversation and the facts you allowed; facts kept on this device are never sent. Each set of replies says where it was written and why."
       : "Off: nothing is sent to a cloud model. If the on-device model cannot draft a reply you get quick phrases instead, and Look is unavailable."
   }
 
@@ -301,7 +319,7 @@ struct MemoryView: View {
       Section {
         Toggle("Show timing on the main screen", isOn: $showRouteDetails)
       } footer: {
-        Text("Adds how long each set of replies took, and whether it was ready before the other person finished. Where the replies came from is always shown.")
+        Text("Adds how long each set of replies took, and whether it was ready before the other person finished. Each set of replies shows where it came from.")
       }
 
       Section {

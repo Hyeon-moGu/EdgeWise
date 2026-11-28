@@ -16,6 +16,10 @@ struct TypeToSpeakView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
   @FocusState private var focused: Bool
+  #if DEBUG
+    /// Words a remote command typed (see `RemoteControl`), filled in when the sheet opens.
+    static var prefill: String?
+  #endif
 
   private var isEmpty: Bool {
     text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -92,7 +96,15 @@ struct TypeToSpeakView: View {
           Button("Cancel") { dismiss() }
         }
       }
-      .onAppear { focused = true }
+      .onAppear {
+        #if DEBUG
+          if let words = Self.prefill {
+            text = words
+            Self.prefill = nil
+          }
+        #endif
+        focused = true
+      }
     }
   }
 }

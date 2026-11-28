@@ -34,7 +34,11 @@ final class ConversationViewModel: ObservableObject {
   @Published private(set) var followUp: Reply?
   private var followUpTask: Task<Void, Never>?
   /// A word or two the user typed; while it is set, the tiles are sentences built on it.
-  @Published private(set) var hint: String?
+  @Published private(set) var hint: String? {
+    didSet { if hint == nil { hintRemark = nil } }
+  }
+  /// The remark the hint answers (see `HintExpansion.remark(answeredIn:)`).
+  private var hintRemark: String?
 
   /// Recent model requests, newest first, for the Activity screen. Kept in memory only.
   @Published private(set) var activity: [RouteEvent] = []
@@ -57,7 +61,7 @@ final class ConversationViewModel: ObservableObject {
   private var previewTask: Task<Void, Never>?
   /// The replies shown for the remark being answered; see `ShownReplies`.
   private var shown = ShownReplies()
-  /// The draft key (see `draftKey`) of the partner text the request in flight was started for.
+  /// The draft key (`RemarkKind.draftKey`) of the partner text the request in flight is for.
   private var inFlightFor: String?
   /// The draft key of the partner text the tiles on screen were drafted for, if drafted early.
   private var pregeneratedFor: String?
@@ -193,13 +197,13 @@ final class ConversationViewModel: ObservableObject {
     guard trimmed.split(separator: " ").count >= 3 else { return }
     // Drafting again would change the tiles under a nod that is about to be made.
     if let base = continuingRemark, keepsReplies(for: trimmed, carriedOnFrom: base) { return }
-    // Only the on-device model drafts from half a sentence; the cloud is asked once, at the end.
+    // Early drafts need the on-device model; like any draft they fall back to Gemini if it fails.
     guard engine.onDeviceAvailable else { return }
     previewTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
       guard !Task.isCancelled, let self else { return }
-      guard self.inFlightFor != Self.draftKey(trimmed),
-            self.pregeneratedFor != Self.draftKey(trimmed) else { return }
+      guard self.inFlightFor != RemarkKind.draftKey(trimmed),
+            self.pregeneratedFor != RemarkKind.draftKey(trimmed) else { return }
       self.suggest(direction: nil, pendingPartner: trimmed)
     }
   }
@@ -242,6 +246,7 @@ final class ConversationViewModel: ObservableObject {
     continuingRemark = nil
     // "Oh." or "Hmm." from the room is not a remark: the replies on screen stay.
     guard !RemarkKind.isOnlySounds(piece) else { return }
+    justLearned = nil
     var carriedOnFrom: String?
     if trimmed != piece, let last = turns.last, last.speaker == .partner {
       carriedOnFrom = last.text
@@ -261,10 +266,12 @@ final class ConversationViewModel: ObservableObject {
       return
     }
 
-    if hint != nil, !replies.isEmpty || isThinking { return }
+    // Tiles built on a hint stay through "Take your time." but not under a new question.
+    if hint != nil, !replies.isEmpty || isThinking,
+       HintExpansion.outlasts(trimmed, builtFor: hintRemark) { return }
 
     // A few more words can turn a yes-or-no question into a choice ("tea" … "or coffee?").
-    let target = Self.draftKey(trimmed)
+    let target = RemarkKind.draftKey(trimmed)
     let draftedEarly = pregeneratedFor == target
     let draftingNow = isThinking && inFlightFor == target
     if (draftedEarly && !replies.isEmpty && !isThinking) || draftingNow {
@@ -309,7 +316,7 @@ final class ConversationViewModel: ObservableObject {
         print("[Conversation] photo replies: cloud, \(String(format: "%.1f", result.suggestion.seconds)) s")
       } catch {
         guard ticket == generation else { return }
-        print("[Conversation] photo failed: \(error)")
+        print("[Conversation] photo failed: \(ReplyEngine.logged(error))")
         notice = (error as? ReplyEngine.EngineError) == .cloudOff
           ? "Photos need the cloud model, which is turned off."
           : "The photo could not be described. Photos need an internet connection."
@@ -337,6 +344,7 @@ final class ConversationViewModel: ObservableObject {
   /// Drafts four full replies around a word or two the user typed ("morning").
   func expand(_ text: String) {
     guard let cleaned = HintExpansion.clean(text) else { return }
+    hintRemark = HintExpansion.remark(answeredIn: turns)
     suggest(direction: nil, hint: cleaned)
   }
 
@@ -364,11 +372,11 @@ final class ConversationViewModel: ObservableObject {
 
   /// The user picked a tile.
   func choose(_ reply: Reply) {
-    // A hinted sentence can sit in any slot, so it is remembered like a typed reply. Recalled
-    // replies and anything drawn from device-only facts stay out of later cloud requests.
-    let fromPrivateAnswer = followUp?.text == reply.text && turns.last?.staysOnDevice == true
+    // A hinted sentence can sit in any slot, so it is remembered like a typed reply.
     say(reply.text, slot: reply.role == .hinted ? nil : reply.slot,
-        staysOnDevice: reply.role == .usual || repliesDrawOnPrivateFacts || fromPrivateAnswer)
+        staysOnDevice: Turn.staysOnDevice(picking: reply,
+                                          draftedWithPrivateFacts: repliesDrawOnPrivateFacts,
+                                          followUp: followUp, after: turns.last))
   }
 
   /// Speaks typed words as written; typed sentences also teach the app the user's style.
@@ -450,6 +458,7 @@ final class ConversationViewModel: ObservableObject {
     // The exchange is over, so its tiles must not hold back drafts for the next remark.
     shown.reset()
     hint = nil
+    justLearned = nil
     turns.append(Turn(speaker: .user, text: trimmed, staysOnDevice: staysOnDevice))
     // What they say next is a new remark, however soon it comes.
     partnerRemarkEnded = nil
@@ -464,13 +473,9 @@ final class ConversationViewModel: ObservableObject {
     }
     notice = nil
     liveText = nil
-    if learnsFromConversations, let partner {
-      // A model wrote the tile, so picking it only confirms what was asked; typed words count
-      // in full. After a choice or an open question a bare yes confirms nothing.
-      let kind = RemarkKind.classify(partner)
-      let confirms = kind != .choice && kind != .open && FactParser.affirms(trimmed)
-      let spoken = typed ? trimmed : (confirms ? "Yes." : "")
-      if !spoken.isEmpty { remember(partner: partner, spoken: spoken) }
+    if learnsFromConversations, let partner,
+       let spoken = FactParser.toMine(trimmed, typed: typed, answering: partner) {
+      remember(partner: partner, spoken: spoken)
     }
   }
 
@@ -570,6 +575,11 @@ final class ConversationViewModel: ObservableObject {
           // it private: a small model can forget the mark. The user opens a fact up in Memory.
           if let stored = self.memory.add(fact.text, tier: .deviceOnly) {
             added.append(stored.text)
+            #if DEBUG
+              if self.logsLiveSession {
+                print("[Live] \(PartnerListener.stamp()) learned: \(stored.text)")
+              }
+            #endif
           }
         }
         if let first = added.first { self.announceLearned(first) }
@@ -583,10 +593,11 @@ final class ConversationViewModel: ObservableObject {
     memoryTask = nil
   }
 
+  /// Shows what was learned until the next remark or reply, or for 20 seconds at most.
   private func announceLearned(_ text: String) {
     withAnimation { justLearned = text }
     Task {
-      try? await Task.sleep(for: .seconds(5))
+      try? await Task.sleep(for: .seconds(20))
       if justLearned == text { withAnimation { justLearned = nil } }
     }
   }
@@ -609,15 +620,15 @@ final class ConversationViewModel: ObservableObject {
     let earlier = (askedForMore || hint != nil) && !isThinking && source != nil
       && !replies.isEmpty
       ? (replies: replies, recalled: recalled, roles: pendingRoles, hint: self.hint,
-         drawsOnPrivateFacts: repliesDrawOnPrivateFacts, context: lastContext?.id)
+         hintRemark: hintRemark, drawsOnPrivateFacts: repliesDrawOnPrivateFacts,
+         context: lastContext?.id)
       : nil
     // Any draft without a hint ends the hint: the tiles are the model's guesses again.
     self.hint = hint
     // Early tiles stay usable while the final wording is checked, instead of spinners.
     keepsTilesWhileThinking = preparedEarly && !replies.isEmpty && !askedForMore && hint == nil
     let kind = remarkKind(pendingPartner: pendingPartner)
-    pendingRoles = hint != nil ? Array(repeating: .hinted, count: 4)
-      : direction.map { Array(repeating: $0.role, count: 4) } ?? kind.roles
+    pendingRoles = ReplyRequest.roles(for: kind, direction: direction, isHint: hint != nil)
 
     // A remembered answer to a similar remark shows at once, unless the user asked for more.
     let remark = pendingPartner ?? lastPartnerText
@@ -641,19 +652,30 @@ final class ConversationViewModel: ObservableObject {
     let partnerText = pendingPartner ?? lastContext?.text ?? ""
     // A hint can name a topic ("Emily"), so it counts when picking facts.
     let facts = memory.relevant(to: [partnerText, hint ?? ""].joined(separator: " "))
+    // Asked of every fact: the limit on relevant facts can leave out the one a hint names.
+    let hintNamesPrivateFact = hint.map {
+      FactRanker.namesDeviceOnlyFact($0, in: memory.facts)
+    } ?? false
+    let avoid = shown.toAvoid(askedForMore: askedForMore)
+    // Replies drafted from a private fact or hint are never named to the cloud, even once the
+    // hint is gone.
+    let avoidDrawsOnPrivateFacts = askedForMore && shown.drawOnPrivateFacts
     // Assume the worst until the draft is back: a tile can be picked while others are written.
-    let mayDrawOnPrivateFacts = facts.contains { $0.tier == .deviceOnly }
+    // With the cloud off the device sees every line, private ones included.
+    let mayDrawOnPrivateFacts = hintNamesPrivateFact || facts.contains { $0.tier == .deviceOnly }
+      || !engine.cloudAllowed && (avoidDrawsOnPrivateFacts || history.contains { $0.staysOnDevice })
     repliesDrawOnPrivateFacts = keepsTilesWhileThinking
       ? repliesDrawOnPrivateFacts || mayDrawOnPrivateFacts : mayDrawOnPrivateFacts
-    let avoid = shown.toAvoid(askedForMore: askedForMore)
-    inFlightFor = Self.draftKey(partnerText)
+    let hintAnswers = hint == nil ? nil : hintRemark
+    inFlightFor = RemarkKind.draftKey(partnerText)
 
     suggestionTask = Task {
       do {
         let suggestion = try await engine.suggest(
           history: history, pendingPartner: pendingPartner, kind: kind,
           direction: direction, hint: hint, askedForDifferent: askedForDifferent,
-          facts: facts, avoid: avoid
+          facts: facts, hintNamesPrivateFact: hintNamesPrivateFact, hintAnswers: hintAnswers,
+          avoid: avoid, avoidDrawsOnPrivateFacts: avoidDrawsOnPrivateFacts
         ) { [weak self] partial in
           guard let self, ticket == self.generation else { return }
           self.keepsTilesWhileThinking = false
@@ -663,13 +685,14 @@ final class ConversationViewModel: ObservableObject {
         replies = ChoiceRecall.merge(recalled: recalled, with: suggestion.replies)
         // Shown replies are named in the next cloud request for different ones, so a recalled
         // reply, the user's own sentence, is left out.
-        shown.record(suggestion.replies.map(\.text), askedForMore: askedForMore)
+        shown.record(suggestion.replies.map(\.text), askedForMore: askedForMore,
+                     drawOnPrivateFacts: suggestion.drawsOnPrivateFacts)
         source = suggestion.source
         seconds = suggestion.seconds
         withheldFacts = suggestion.withheldFacts
         repliesDrawOnPrivateFacts = suggestion.drawsOnPrivateFacts
         routeReason = suggestion.reason
-        pregeneratedFor = pendingPartner.map(Self.draftKey)
+        pregeneratedFor = pendingPartner.map(RemarkKind.draftKey)
         preparedEarly = pendingPartner != nil
         record(.replies, source: suggestion.source, seconds: suggestion.seconds,
                used: suggestion.factsUsed, withheld: suggestion.withheldFacts,
@@ -678,13 +701,14 @@ final class ConversationViewModel: ObservableObject {
         print("[Conversation] replies: \(suggestion.source == .onDevice ? "on-device" : "cloud"), \(String(format: "%.1f", suggestion.seconds)) s, early: \(pendingPartner != nil), private facts withheld: \(suggestion.withheldFacts), reason: \(suggestion.reason.rawValue)")
       } catch {
         guard ticket == generation else { return }
-        print("[Conversation] suggestion failed: \(error)")
+        print("[Conversation] suggestion failed: \(ReplyEngine.logged(error))")
         let cloudOff = (error as? ReplyEngine.EngineError) == .cloudOff
         if let earlier, !cloudOff, earlier.context == lastContext?.id {
           replies = earlier.replies
           recalled = earlier.recalled
           pendingRoles = earlier.roles
           self.hint = earlier.hint
+          hintRemark = earlier.hintRemark
           repliesDrawOnPrivateFacts = earlier.drawsOnPrivateFacts
           notice = "No new replies this time. These are the ones from before."
         } else {
@@ -881,16 +905,5 @@ final class ConversationViewModel: ObservableObject {
       }
     }
   #endif
-
-  private static func normalized(_ text: String) -> String {
-    text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
-      .split(separator: " ").joined(separator: " ")
-  }
-
-  /// What a draft is remembered under: the wording without punctuation, and the kind it is
-  /// read as, since "You took your medicine" is a statement until the question mark arrives.
-  private static func draftKey(_ text: String) -> String {
-    normalized(text) + "|" + RemarkKind.classify(text).rawValue
-  }
 
 }

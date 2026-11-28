@@ -97,8 +97,8 @@ struct RoutePill: View {
   /// False when the user has turned the cloud model off.
   let cloudAllowed: Bool
   let refreshing: Bool
-  /// Seconds are for demonstrations; where the replies came from is always shown, since it
-  /// says whether the conversation left the iPad.
+  /// Seconds are for demonstrations; where the replies came from is shown with every set,
+  /// since it says whether the conversation left the iPad.
   let showsTiming: Bool
   let compact: Bool
 
