@@ -4,7 +4,7 @@
 
 # Edgewise
 
-**An iPad communication aid for people who are awake but cannot speak.**<br>
+**An iPad communication aid for people who are awake and follow everything, but cannot speak.**<br>
 It drafts replies on the device while the other person is still talking,<br>
 and says the one you pick with a nod.
 
@@ -14,11 +14,13 @@ and says the one you pick with a nod.
 ![Cloud: Gemini](https://img.shields.io/badge/cloud-Gemini-4285F4?logo=googlegemini&logoColor=white)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2EA44F)](LICENSE)
 
-[How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
+[Why](#why) · [How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
 
 </div>
 
-Built with **Firebase AI Logic** hybrid inference. The two models have different jobs:
+Edgewise is for people who understand everything said to them but cannot answer aloud, such
+as patients on a ventilator. Built with **Firebase AI Logic** hybrid inference, it gives two
+models different jobs:
 
 - **Apple's on-device model** drafts while the other person is still talking, learns facts
   about the user, and is the only model that sees the facts marked device-only.
@@ -26,32 +28,39 @@ Built with **Firebase AI Logic** hybrid inference. The two models have different
   turned into sentences, and for photos; it is asked second when the on-device model is
   unavailable or cannot draft.
 
-[`Routing.swift`](app/Core/Sources/EdgewiseCore/Routing.swift) holds `RoutePlan.decide`, which
-picks the route, and `DraftPrompt`, which builds the request for each step of the route.
-[`ReplyEngine.swift`](app/Edgewise/ReplyEngine.swift) makes every model call.
-
 <p align="center">
-  <img src="images/screens/reply-ready.png" width="860" alt="Edgewise on an iPad: the question “Do you want Emily to visit on Sunday?” with a YES reply about to be spoken and a NO reply beside it">
+  <img src="images/screens/reply-ready.png" width="860" alt="Edgewise on an iPad in nod-and-shake mode. The other person asked “Did you sleep well last night?”. The YES tile “Yes, I slept well.” has an orange ring closing round it and the badge “Shake to stop”; the NO tile “No, I did not sleep.” is beside it, and the two tiles below are empty. The top bar shows “On this device · 2.2 s” and “Nod seen”, the card shows “Ready before they finished”, and None of these is under the tiles.">
 </p>
-<p align="center"><sub>A yes-or-no question answered with a nod. The reply is shown with a ring closing round it before it is spoken, and a shake takes it back. The mark beside the app name says where the replies were written.</sub></p>
+<p align="center"><sub>A nod has picked YES. With nod and shake, a yes-or-no question shows only the YES and NO tiles, because a nod or a shake answers it at once; “I'm not sure.” is behind None of these. The ring closes before the reply is spoken, and a shake stops it. The mark beside the app name says where the replies were written.</sub></p>
 
-| Ask Gemini for different replies | See what ran where |
-|:---:|:---:|
-| <img src="images/screens/different-replies.png" width="420" alt="Replies written by Gemini to “How are you feeling this afternoon?”, one offered with “Say this? Nod”, beside the app name “Cloud · you asked for different replies · 3 private facts stayed here”"> | <img src="images/screens/activity.png" width="420" alt="The Activity tab of the Memory sheet: 4 requests on this device and 2 in the cloud, and the Use the cloud model switch with its explanation"> |
-| <sub>Device-only facts are left out of the request and counted beside the app name.</sub> | <sub>Replies, photo descriptions and learned facts counted by where they ran, and the switch that turns the cloud off.</sub> |
+## Why
+
+A breathing tube takes away a patient's voice, often while they are awake and following every
+word. In one study, more than half of the patients on a ventilator in intensive care, 1,440 of
+2,671 ventilated ICU patients, were awake, alert and responsive to speech
+([Happ et al. 2015](https://pmc.ncbi.nlm.nih.gov/articles/PMC5935242)). Letter boards and
+yes-or-no questions are slow, so the other person usually does the talking. Edgewise drafts
+full-sentence answers while the question is still being asked, and a nod says one.
 
 ## What it does
+
+| Ask for different replies | See what ran where |
+|:---:|:---:|
+| <img src="images/screens/different-replies.png" width="400" alt="Replies from Gemini to “How are you feeling this afternoon?” in nod-and-shake mode: “I feel calm right now.” is offered with “Say this? Nod”, then “My energy is pretty low.”, “How are your plans going?” and “I am not really sure.”. Beside the app name: “Cloud · you asked for different replies · 3 private facts stayed here” and “Nod: say it · Shake: next”."> | <img src="images/screens/activity.png" width="400" alt="The Activity tab of the Memory sheet: 2 requests on this device and 1 in the cloud, and the Use the cloud model switch, turned on"> |
+| <sub>Asked for through None of these. The device-only facts that fit were left out of the request and are counted beside the app name.</sub> | <sub>Replies, photo descriptions and learned facts counted by where they ran, and the switch that turns the cloud off.</sub> |
 
 | Feature | How it behaves |
 |---|---|
 | **Drafts ahead** | Speech is transcribed on the device, and replies are drafted from the words heard so far and shown as four tiles. |
-| **Hands-free answers** | A nod is yes and a shake is no, read by ARKit face tracking on the device. Other replies are offered one at a time: nod to say it, shake for the next. |
-| **Take-back ring** | A reply chosen by nod or shake is shown with a closing ring for 1.6 s, adjustable from 1 to 3 s, before it is spoken; the opposite gesture cancels it. |
-| **Different replies** | Asks Gemini for a different set when the draft is not what the user means: **More** > **A fresh set from the cloud**. |
-| **Write it for me** | One or two words typed under **Type** become full sentences to choose from. |
+| **Hands-free answers** | A nod is yes and a shake is no, read by ARKit face tracking on the device. A yes-or-no question is answered at once; other replies are offered one at a time: nod to say it, shake for the next. Nothing moves until the user does. |
+| **Take-back ring** | A reply chosen by nod or shake is shown with a closing ring for 1.6 s, adjustable from 1 to 3 s, before it is spoken; the opposite gesture stops it. |
+| **Different replies** | **None of these** > **Different replies · cloud**, or **More** > **A fresh set from the cloud** by touch, asks Gemini for a different set. If none comes, the replies already shown stay. |
+| **Write it for me** | One or two words typed under **Type** become four full sentences that carry them. They stay until one is used or dismissed, or a new question is asked. |
+| **Set answers** | A greeting, thanks, a goodbye, an apology or sympathy gets its usual answer in the first tiles. An offer worded “Do you want me to…?”, “Would you like me to…?”, “Need me to…?” or “Shall I…?” gets “Yes, please.” and “No, thank you.”. |
 | **Look** | Gemini describes a photo, such as a menu or a form, and the replies are about it. |
-| **Memory with tiers** | Facts about the user are stored only on the iPad. Every fact starts device-only; the user marks the ones Gemini may see as shareable. |
-| **Activity and the cloud switch** | An Activity list shows where recent replies, photo descriptions and learned facts ran, and how many facts were used or held back. One switch turns the cloud off. |
+| **Memory with tiers** | Facts about the user are kept only on the iPad. A fact learned from what the user said is shown as “Remembered: …” and starts device-only; the user marks the ones Gemini may see as shareable. |
+| **Activity and the cloud switch** | Activity shows where recent replies, photo descriptions and learned facts ran, and how many facts each used or left out. One switch turns the cloud off. |
+| **Last time, Phrases, Help** | What the user said to a similar remark before comes back as a **Last time** tile, without a model. Saved phrases are one step away, and **Help** says “I need help. Please come here.” |
 | **Personal Voice** | Replies are spoken in the user's Personal Voice or the system voice. |
 
 ## How it works
@@ -59,7 +68,7 @@ picks the route, and `DraftPrompt`, which builds the request for each step of th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/diagrams/pipeline-dark.svg">
-    <img src="images/diagrams/pipeline-light.svg" width="100%" alt="One turn in five steps on the iPad: hear, route, draft, check, pick. The route step sends the request to Apple's on-device model first, or to Gemini in the cloud when the user asks for a different set or types words to be made into sentences, or when the on-device draft fails. Device-only facts go to the on-device model only.">
+    <img src="images/diagrams/pipeline-light.svg" width="100%" alt="One turn in five steps on the iPad: hear, route, draft, check, pick. The route step sends the request to Apple's on-device model first, or to Gemini in the cloud for a different set, typed words to be made into sentences or a photo, or when the on-device draft fails. Device-only facts go to the on-device model only.">
   </picture>
 </p>
 <details>
@@ -87,30 +96,43 @@ The route is chosen per request, from what the request is and what it would carr
 
 | Request | Asked first | If that step fails or drafts too little | What the request carries |
 |---|---|---|---|
-| Replies to what was just said; the early draft from the words so far; four replies of one kind, from the first three choices under **More** | On-device, then Gemini, in one `HybridModel` | One request to Gemini alone | The last three lines: the remark and the exchange before it; shareable facts that fit |
-| …when a device-only fact fits | On-device model alone | One request to Gemini alone, built again without the fact | On the device: the fact too. To Gemini: shareable facts only |
-| Different replies | Gemini, then on-device, in one `HybridModel` | On-device model alone | The last four lines, shareable facts, and the replies already shown unless they were drafted with a device-only fact; device-only facts are left out and counted on screen |
-| Write it for me | Gemini, then on-device, in one `HybridModel` | On-device model alone | The typed words, the remark, the last four lines, up to two shareable facts the words name |
-| …when the typed words name a device-only fact | On-device model alone | – | Stays on the iPad |
+| Replies to what was just said; the early draft from the words so far; four replies of one kind from **More** | On-device, then Gemini, in one `HybridModel` | Gemini alone | The last three lines: the remark and the exchange before it; shareable facts that fit; from **More**, the replies already shown unless they were drafted from a device-only fact |
+| …when a device-only fact fits | On-device model alone | Gemini alone, built again without the fact | On the device: the fact too. To Gemini: shareable facts only |
+| Different replies | Gemini, then on-device, in one `HybridModel` | On-device model alone | The last four lines, shareable facts, and the replies already shown unless a device-only fact fits or they were drafted from one; device-only facts are left out and counted on screen |
+| Write it for me | Gemini, then on-device, in one `HybridModel` | On-device model alone | The typed words, the remark, the last four lines, up to two shareable facts the words name; asked again, the sentences already shown unless a device-only fact fits or they were drafted from one |
+| …when a typed word names a device-only fact | On-device model alone | – | Stays on the iPad |
 | Look: a photo | Gemini alone | – | The photo, scaled down, and the last four lines; no remembered facts |
-| Learning a fact from what the user said | On-device model alone | – | The remark and the reply, a picked reply as "Yes."; stays on the iPad |
-| A question to ask back after a yes or no given by nod or shake, when **Offer a question to ask back** is on in **Access** | On-device model alone | – | The question and the answer; stays on the iPad |
-| "Last time": an earlier reply of the user's, offered again | No model | – | – |
 
-Each routed request also carries the drafting instructions and, once five sentences have been
-typed, a one-line description of how the user talks; the sentences themselves are not sent to
-Gemini.
+Whether a typed word names a device-only fact is checked against every remembered fact, not
+only the few that fit the request, so a word like “riluzole” keeps the request on the iPad
+even when the fact itself would not have been sent.
+
+A request built for Gemini (one that asks it first or alone, or any request on an iPad without
+the on-device model) carries four lines instead of three, and one more instruction: “Do not add
+symptoms, medicines, people or events that the conversation and the notes do not mention.”
+Every routed request also carries the drafting instructions and, once five sentences have been
+typed, a one-line description of how the user talks; the sentences themselves are not sent.
+
+Some requests are never routed. Learning a fact from the remark and the user's reply, and
+writing a question to ask back after a yes or no given by nod or shake (**Access** > **Offer a
+question to ask back**), run on the on-device model alone; a **Last time** tile uses no model.
 
 **Two fallbacks, one in the SDK and one in the app.** Inside a request, `HybridModel` moves
 from its primary to its secondary model when the primary is unavailable or throws before it
-has streamed anything. Outside the SDK, `RoutePlan` keeps one more step, and `DraftPrompt` builds
-that step's request again for the model that will receive it. That is how a draft that started
-with a device-only fact can still be answered by Gemini without the fact, and how a
-Gemini-first request comes back to the on-device model. A step fails when its request throws
-or, when it asks Gemini first or alone, runs past 10 s. It drafts too little when fewer than
-two lines pass the checks or, for Write it for me, none.
+has streamed anything, including a Gemini request that times out after 6 s of silence. Outside
+the SDK, `RoutePlan` keeps one
+more step, and `DraftPrompt` builds that step's request again for the model that will receive
+it. That is how a draft that started with a device-only fact can still be answered by Gemini
+without the fact, and how a Gemini-first request comes back to the on-device model. A step
+fails when its request throws or, when it asks Gemini first or alone, runs past 10 s. It
+drafts too little when fewer than two replies result (set answers count) or no line of the
+model's own passes the checks; for Write it for me, when no sentence does.
+When every step fails, the tiles show fixed replies (“Yes.”, “No.”, “Could you say that
+again?”, “Give me a moment.”), or, after a request for a different set, the replies already
+shown stay.
 
-With the cloud switched off, Look is unavailable. Without an on-device model, every request
+With the cloud switched off, every request for replies goes to the on-device model alone,
+nothing is sent to Gemini, and Look is unavailable. Without an on-device model, every request
 for replies goes to Gemini through the on-device-first `HybridModel`, typed words included;
 device-only facts are still left out. Early drafts and fact learning need the on-device model,
 and the question to ask back is then the one drafted with the replies.
@@ -122,23 +144,46 @@ asks Gemini first is answered by the on-device model.
 
 - A **device-only fact** is only ever in a request pinned to the on-device model.
 - A line of the conversation is left out of every request that may reach the cloud if the user
-  said it from a draft made with a device-only fact, typed it to be spoken as written, or
-  reused it from an earlier answer or a saved phrase.
+  said it from a draft made with a device-only fact or from a draft the device wrote alone
+  with such a line in view, typed it to be spoken as written, or reused it from an earlier
+  answer or a saved phrase.
 - With the cloud switched off, nothing is sent to Gemini.
-- `DraftPrompt` builds the text of every request that `RoutePlan` routes. The unit tests in
+- `DraftPrompt` writes the text of every request that `RoutePlan` routes. The unit tests in
   [`RoutingTests.swift`](app/Core/Tests/EdgewiseCoreTests/RoutingTests.swift) build it for
   every route and every step and check that no device-only fact, and no line marked to stay on
-  the device, is in a request that may reach Gemini.
+  the device, is in a request that may reach Gemini; `HintPrivacyTests` there cover typed
+  words that name a device-only fact.
 
 The route and its reason are shown beside the app name, where device-only facts are called
-private facts: "On this device · private facts in use", "Cloud · you asked for different
-replies · 3 private facts stayed here".
+private facts: “On this device · private facts in use”, “Cloud · you asked for different
+replies · 3 private facts stayed here”.
 
 <p align="center">
   <img src="images/screens/route-mark.png" width="860" alt="The top bar: the app name “Edgewise”, the mark “Cloud · you asked for different replies · 3 private facts stayed here”, and the hint “Nod: say it · Shake: next”">
 </p>
 
+### Guardrails, timeouts and warm-up
+
+- **Guardrails:** each line a model writes is checked against its tile's role before it is
+  shown. The YES tile never says no and the NO tile never says yes, the question tile must ask
+  a question, and a medical question that nothing in the conversation or the facts brings up
+  is dropped. Under “Should I…?”, “Can I…?”, “Could I…?” or “May I…?” the model's yes and no
+  stay; only a line in which the user would do the offered thing themselves (“Yes, I will open
+  it.”) becomes “Yes, please.” or “No, thank you.”.
+- **Timeouts:** Gemini may stay silent for 6 s before `HybridModel` hands the request to the
+  on-device model; a step that asks Gemini first or alone ends after 10 s; a photo may take
+  20 s.
+- **Warm-up:** both models get a one-word request when the app opens, when listening starts
+  and when the cloud switch changes, so the first reply does not wait for a model to load. The
+  cloud one carries nothing from the conversation and is not sent with the cloud off.
+
 ### In the code
+
+[`Routing.swift`](app/Core/Sources/EdgewiseCore/Routing.swift) holds `RoutePlan.decide`, which
+picks the route, and `DraftPrompt`, which writes the request for each step of the route.
+[`ReplyRequest.swift`](app/Core/Sources/EdgewiseCore/ReplyRequest.swift) gathers what a request
+is built from: the closing line that quotes the remark, the facts and the roles of the four
+tiles. [`ReplyEngine.swift`](app/Edgewise/ReplyEngine.swift) makes every model call.
 
 ```swift
 // app/Edgewise/ReplyEngine.swift
@@ -152,7 +197,7 @@ case .cloudThenDevice: model = HybridModel(primary: cloudModel(), secondary: onD
 case .cloud:           model = cloudModel()      // geminiModel(name:) from Remote Config
 }
 let session = ai.generativeModelSession(model: model, instructions: instructions())
-let prompt = DraftPrompt.text(request, for: step, in: plan)   // built again for each step
+let prompt = DraftPrompt.text(asked.draft, for: step, in: plan)   // built again for each step
 for try await snapshot in session.streamResponse(to: prompt) {
   text = snapshot.content                        // parsed into tiles as lines arrive
   version = snapshot.rawResponse.modelVersion    // which model answered; shown on screen
@@ -219,14 +264,21 @@ app/
 │   ├── MemoryStore.swift, ChoiceStore.swift, PhraseStore.swift, StyleStore.swift,
 │   │   LocalFiles.swift               files kept on the device
 │   ├── Models.swift                   photo reply schema, Activity events
-│   └── ConversationViewModel+Debug.swift, EvaluationRun.swift, Snapshot.swift
-│                                      scripted runs and screen captures, Debug only
+│   ├── Assets.xcassets                app icon and colours
+│   ├── ConversationViewModel+Debug.swift, EvaluationRun.swift
+│   │                                  scripted runs, Debug only
+│   └── Snapshot.swift                 scripted runs, remote test commands and screen
+│                                      captures, Debug only
 └── Core/                            Swift package EdgewiseCore: logic that needs no device
+    ├── Package.swift
     ├── Sources/EdgewiseCore/
     │   ├── Routing.swift               RoutePlan, DraftPrompt: which model, what it is sent
-    │   ├── Conversation.swift          Turn, MemoryFact, RemarkKind
-    │   ├── ReplyParser.swift, ReplyCheck.swift, SocialFormula.swift
+    │   ├── ReplyRequest.swift          one request: closing line, facts, tile roles
+    │   ├── RemarkKind.swift            yes-or-no, choice, open, statement: the tiles' roles
+    │   ├── Conversation.swift          Turn, MemoryFact, Reply, tile roles
+    │   ├── ReplyParser.swift, ReplyCheck.swift
     │   │                               model text to checked tiles
+    │   ├── SocialFormula.swift         set answers to greetings, thanks, apologies
     │   ├── HintExpansion.swift, QuestionBack.swift, ShownReplies.swift
     │   │                               Write it for me, question back, replies already shown
     │   ├── FactRanker.swift, FactParser.swift, MemoryHygiene.swift
@@ -248,13 +300,13 @@ Design notes:
 
 - Replies are streamed as four numbered lines and parsed as they arrive. Structured output
   from the on-device model was several times slower.
-- Each remark gets its own short request with the remark quoted in the last line. One long
-  session drifted into earlier topics.
+- Each remark gets its own short request that ends by quoting the remark. One long session
+  drifted into earlier topics, and given more than the last three lines, the on-device model
+  answered older remarks.
 - Rules, not a model call, decide whether a remark is a yes-or-no question, a choice, an open
   question or a statement. The four tiles have fixed roles per kind: for a yes-or-no question
-  they are yes, no, a question and not sure. Each line a model writes is checked for its
-  role before it becomes a tile: a nod speaks the YES tile, so a line there that begins with
-  "No" is dropped.
+  they are yes, no, a question and not sure. Fixed roles let a nod speak the YES tile, and let
+  set answers take their tiles before the model writes.
 
 ## Getting started
 
@@ -284,22 +336,25 @@ Design notes:
 6. In the introduction choose **Just trying it: use a sample profile**, a fictional user with
    shareable and device-only facts. Then tap **Listen**, or **Enter their words** to type what
    the other person says.
-7. For hands-free answers: **Access** > **Choose without touching** > **Nod and shake**.
+7. For hands-free answers: **Access** > **Choose without touching** > **Nod and shake**. Type
+   and Look need touch, so they are left out of the hands-free choices.
 
 ### See the routes with the sample profile
 
 | Do this | Route | Beside the app name |
 |---|---|---|
-| Say or enter "Do you want tea or coffee?" | On-device first, in `HybridModel` | On this device |
-| "How are you feeling this afternoon?" | On-device only: device-only facts fit | On this device · private facts in use |
+| Say or enter “Do you want tea or coffee?” | On-device first, in `HybridModel` | On this device |
+| “How are you feeling this afternoon?” | On-device only: device-only facts fit | On this device · private facts in use |
 | then **More** > **A fresh set from the cloud** | Gemini first, those facts left out | Cloud · you asked for different replies · 3 private facts stayed here |
-| **Type** > "morning" > **Write it for me · cloud** | Gemini first | Cloud · built on your words |
-| **Type** > "riluzole" > **Write it for me · cloud** | On-device only | On this device · private facts in use |
+| **Type** > “morning” > **Write it for me · cloud** | Gemini first | Cloud · built on your words |
+| **Type** > “riluzole” > **Write it for me · cloud** | On-device only | On this device · private facts in use |
+| **Look**, then take a photo | Gemini alone | Cloud · photos need the cloud |
+| **Memory** > **Activity**: turn off **Use the cloud model**, then ask anything | On-device only | On this device · cloud off |
 
 ## Testing
 
 ```bash
-cd app/Core && swift test      # about 380 unit tests, no device needed
+cd app/Core && swift test      # about 440 unit tests, no device needed
 ```
 
 Debug builds accept launch arguments that run fictional conversations through the real models
@@ -316,8 +371,9 @@ and print the results. Set them under Product > Scheme > Edit Scheme… > Run > 
 
 - Speech is transcribed on the device; audio is not stored.
 - Facts, earlier replies, saved phrases and the sentences the user typed are files on the
-  iPad, written with complete file protection and excluded from backups. There is no account
-  and no server besides Firebase.
+  iPad, written with complete file protection and excluded from backups.
+- Activity keeps no conversation text and is cleared when the app closes.
+- There is no account and no server besides Firebase.
 
 ## License
 
