@@ -14,7 +14,7 @@ and says the one you pick with a nod.
 ![Cloud: Gemini](https://img.shields.io/badge/cloud-Gemini-4285F4?logo=googlegemini&logoColor=white)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2EA44F)](LICENSE)
 
-[Why](#why) · [How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
+**[Demo video (2:56)](https://youtu.be/Msm2glQXa3c)** · [Why](#why) · [How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
 
 </div>
 
