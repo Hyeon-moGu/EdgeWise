@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The conversation on one screen, built for eye gaze with Dwell Control: few large targets
-/// and nothing that scrolls.
+/// The conversation on one screen: few large targets and nothing that scrolls.
 ///
 /// The tiles follow the kind of remark being answered. The third is always a question back
 /// and the fourth the way out, so the user learns where to look instead of reading each tile.
@@ -888,12 +887,13 @@ struct ConversationView: View {
   }
 
   /// True when the tiles on screen answer nothing that was asked: the phrases shown before
-  /// anyone has spoken, or replies to a statement. With nods and shakes none of them is put
-  /// on offer until a shake asks for it (see `GestureSelection.Targets.waitsForNo`).
+  /// anyone has spoken, replies to a statement, or the More tiles opened by touch. With nods
+  /// and shakes none of them is put on offer until a shake asks for it (see
+  /// `GestureSelection.Targets.waitsForNo`).
   private var waitsForNo: Bool {
-    guard usesLadder, !handsFreeMenu, phrasePage == nil, !choosingMore, !showsFollowUp,
+    guard usesLadder, !handsFreeMenu, phrasePage == nil, !showsFollowUp,
           !waitingForThem else { return false }
-    return model.showsStarters || model.pendingRoles.first == .react
+    return choosingMore || model.showsStarters || model.pendingRoles.first == .react
   }
 
   /// Changes whenever what can be chosen, or which tiles mean yes and no, changes.
@@ -1070,12 +1070,14 @@ struct ConversationView: View {
                  symbol: choosingMore ? "arrow.uturn.backward" : "square.grid.2x2",
                  tint: Theme.tint(for: nil), prominent: choosingMore, animated: false,
                  enabled: (model.canAskForMore || choosingMore) && phrasePage == nil) {
+        handsFreeMenu = false
         choosingMore.toggle()
       },
       RailAction(key: "phrases", title: phrasePage == nil ? "Phrases" : "Back",
                  symbol: phrasePage == nil ? "star" : "arrow.uturn.backward",
                  tint: Theme.tint(for: nil), prominent: phrasePage != nil, animated: false,
                  enabled: true) {
+        handsFreeMenu = false
         choosingMore = false
         phrasePage = phrasePage == nil ? 0 : nil
       },

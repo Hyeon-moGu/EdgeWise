@@ -11,8 +11,9 @@ struct OnboardingView: View {
   @State private var page: Int
   @State private var name = ""
   @State private var facts = ""
-  /// Nodding is the default where the face can be tracked; tapping still works with it.
-  @State private var usesScanning = FaceSwitch.isSupported
+  /// Starts from the saved choice. Otherwise nodding is the default where the face can be
+  /// tracked, and tapping still works with it.
+  @State private var usesScanning: Bool
 
   private let pageCount = 4
   private var compact: Bool { sizeClass == .compact }
@@ -29,6 +30,8 @@ struct OnboardingView: View {
       }
     #endif
     _page = State(initialValue: initial)
+    _usesScanning = State(initialValue: model.access.hasSavedChoice
+      ? model.access.isEnabled : FaceSwitch.isSupported)
   }
 
   var body: some View {
@@ -121,7 +124,7 @@ struct OnboardingView: View {
   private var privacy: some View {
     VStack(alignment: .leading, spacing: compact ? 18 : 26) {
       PageTitle(title: "On this device first",
-                subtitle: "Edgewise uses the cloud only when the on-device model cannot draft a reply or when you ask for one of the things below. Each set of replies says where it was written, and you can turn the cloud off.",
+                subtitle: "The conversation goes to the cloud only when the on-device model cannot draft a reply or when you ask for one of the things below. Each set of replies says where it was written, and you can turn the cloud off.",
                 compact: compact)
       VStack(alignment: .leading, spacing: 16) {
         StepRow(symbol: "lock.shield.fill", tint: Theme.tint(for: .yes),
@@ -159,8 +162,10 @@ struct OnboardingView: View {
         .font(.title3)
         .lineLimit(4 ... 7)
         .textFieldStyle(.roundedBorder)
-      Toggle("Learn more from my conversations", isOn: $learns)
-        .font(.headline)
+      if model.engine.onDeviceAvailable {
+        Toggle("Learn more from my conversations", isOn: $learns)
+          .font(.headline)
+      }
       Button {
         model.memory.loadSampleProfile()
         withAnimation { page += 1 }
@@ -227,7 +232,10 @@ struct OnboardingView: View {
 
   private func finish() {
     if page == 2 { saveProfile() }
-    if usesScanning { model.access.setMethod(FaceSwitch.isSupported ? .nodShake : .tapScan) }
+    // A saved Scanning choice is kept; turning hands-free on here starts with nodding.
+    if usesScanning, !model.access.isEnabled {
+      model.access.setMethod(FaceSwitch.isSupported ? .nodShake : .tapScan)
+    }
     model.access.setEnabled(usesScanning)
     onFinish()
   }

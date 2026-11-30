@@ -124,12 +124,6 @@ struct AccessView: View {
             hasOnboarded = false
           }
         }
-
-        Section {
-          Text("Edgewise also works with the Eye Tracking and Dwell Control built into iPadOS (Settings > Accessibility > Eye Tracking), and with Switch Control.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
       }
       .navigationTitle("Access")
       .navigationBarTitleDisplayMode(.inline)

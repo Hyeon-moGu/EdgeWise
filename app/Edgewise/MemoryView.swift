@@ -118,7 +118,7 @@ struct MemoryView: View {
         Toggle("Learn from my conversations", isOn: $learns)
       } footer: {
         Text(onDeviceAvailable
-          ? "Facts are picked out by the on-device model, only from what you choose to say. Transcripts are never kept. Every new fact stays on this device until you allow it to go to the cloud."
+          ? "Facts are picked out by the on-device model, only from what you choose to say. Each fact it learns stays on this device until you allow it to go to the cloud."
           : "This device has no on-device model, so no facts are learned from conversations. Facts you add here are stored only on this device, and each starts as device only until you allow it.")
       }
 
@@ -140,7 +140,7 @@ struct MemoryView: View {
 
       Section {
         if choices.choices.isEmpty {
-          Text("Nothing yet. Each reply you give is remembered with what it answered.")
+          Text("Nothing yet. Replies are remembered here, except a yes or a no.")
             .foregroundStyle(.secondary)
         }
         ForEach(choices.recent) { choice in
@@ -161,13 +161,13 @@ struct MemoryView: View {
           }
         }
         if !choices.choices.isEmpty {
-          Button("Forget all \(choices.choices.count) replies", role: .destructive,
+          Button("Forget all replies", role: .destructive,
                  action: onForgetChoices)
         }
       } header: {
         Text("What you said before")
       } footer: {
-        Text("When someone says something close to what you have answered before, your answer comes back at once as a LAST TIME tile, without asking any model. These stay on this device and are never sent anywhere.")
+        Text("When someone says something close to what you have answered before, your answer can come back as a Last time tile, without asking any model. These stay on this device and are never sent anywhere.")
       }
 
       Section {
@@ -184,7 +184,7 @@ struct MemoryView: View {
       } header: {
         Text("How you talk")
       } footer: {
-        Text("Learned only from sentences you type with Type, so replies can be drafted your way. The sentences stay on this device. The cloud model is given only the description above, never your words.")
+        Text("Learned only from sentences you type with Type, so replies can be drafted your way. The sentences stay on this device. The cloud model is given only the description above, never the sentences.")
       }
 
       Section {

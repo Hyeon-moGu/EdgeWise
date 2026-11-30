@@ -16,13 +16,6 @@ final class ScanAccess: ObservableObject {
 
     var id: String { rawValue }
 
-    var title: String {
-      switch self {
-      case .nodShake: "Nod and shake"
-      case .tapScan: "Scanning"
-      }
-    }
-
     var usesFace: Bool { self == .nodShake }
 
     /// What the yes signal is called on screen.
@@ -56,6 +49,8 @@ final class ScanAccess: ObservableObject {
   }
 
   @Published private(set) var isEnabled = false
+  /// True once a way of choosing has been saved, so the introduction can start from it.
+  var hasSavedChoice: Bool { UserDefaults.standard.object(forKey: Key.enabled) != nil }
   @Published private(set) var method: Method
   /// Seconds each item stays highlighted (Scanning).
   @Published private(set) var interval: Double
@@ -123,6 +118,14 @@ final class ScanAccess: ObservableObject {
     Self.countdown = confirmDelay
 
     faceSwitch.onReading = { [weak self] reading in self?.process(reading) }
+    // Without the camera a nod cannot be seen: fall back to tapping, and keep the reason for
+    // the Access screen.
+    faceSwitch.onUnauthorized = { [weak self] in
+      guard let self else { return }
+      let reason = self.problem
+      self.setEnabled(false)
+      self.problem = reason
+    }
     faceSwitch.$faceVisible
       .removeDuplicates()
       .sink { [weak self] visible in

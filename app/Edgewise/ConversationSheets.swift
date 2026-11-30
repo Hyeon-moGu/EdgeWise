@@ -60,7 +60,7 @@ struct TypeToSpeakView: View {
             .tint(Theme.tint(for: .hinted))
             .disabled(isEmpty)
             Text(writesInCloud
-              ? "Speak says exactly what you typed. Write it for me sends a word or two, like “morning”, with the last few lines of the conversation to Google's Gemini model, which writes four full sentences to pick from. Words that touch something you keep on this device are written on the iPad instead."
+              ? "Speak says exactly what you typed. Write it for me sends a word or two, like “morning”, with the last few lines of the conversation to Google's Gemini model, which writes four full sentences to pick from. Words that touch something you keep on this device are written on this device instead."
               : "Speak says exactly what you typed. Write it for me turns a word or two, like “morning”, into four full sentences to pick from.")
               .font(.footnote)
               .foregroundStyle(.secondary)

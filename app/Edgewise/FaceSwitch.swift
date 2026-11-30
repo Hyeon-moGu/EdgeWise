@@ -33,6 +33,8 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
   @Published private(set) var shown: FaceReading?
 
   var onReading: ((FaceReading) -> Void)?
+  /// Called when the camera may not be used, after `state` says so.
+  var onUnauthorized: (() -> Void)?
 
   static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
 
@@ -114,6 +116,7 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
       self.faceVisible = false
       guard !unauthorized else {
         self.state = .failed("Camera access is off. Turn it on in Settings to use nods and shakes.")
+        self.onUnauthorized?()
         return
       }
       self.state = .failed("Face tracking stopped. Choose Tap only, then Nod or tap again.")
