@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Shown the first time the app opens: what it does, what stays on the device, a few facts
-/// about the user, and how they will choose replies. Every page has one large button, so it
-/// can be gone through with touch or with iPadOS Eye Tracking.
+/// about the user, and how they will choose replies. Every page has one large button.
 struct OnboardingView: View {
   @ObservedObject var model: ConversationViewModel
   let onFinish: () -> Void
@@ -121,7 +120,7 @@ struct OnboardingView: View {
   private var privacy: some View {
     VStack(alignment: .leading, spacing: compact ? 18 : 26) {
       PageTitle(title: "On this device first",
-                subtitle: "Edgewise drafts in the cloud only when it has to, says so on every set of replies from there, and lets you turn the cloud off.",
+                subtitle: "Edgewise uses the cloud only when the on-device model cannot draft or you ask it to, says so on every set of replies from there, and lets you turn the cloud off.",
                 compact: compact)
       VStack(alignment: .leading, spacing: 16) {
         StepRow(symbol: "lock.shield.fill", tint: Theme.tint(for: .yes),
@@ -180,8 +179,8 @@ struct OnboardingView: View {
                 subtitle: "You can change this at any time under Access.",
                 compact: compact)
       ChoiceCard(selected: !usesScanning, symbol: "hand.tap.fill",
-                 title: "Touch or Eye Tracking",
-                 detail: "Tap a reply, or look at it with the Eye Tracking and Dwell Control built into iPadOS.") {
+                 title: "Touch",
+                 detail: "Tap a reply and it is spoken aloud.") {
         usesScanning = false
       }
       ChoiceCard(selected: usesScanning, symbol: "face.smiling",
