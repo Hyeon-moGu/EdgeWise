@@ -113,10 +113,10 @@ final class FaceSwitch: NSObject, ObservableObject, ARSessionDelegate {
     MainActor.assumeIsolated {
       self.faceVisible = false
       guard !unauthorized else {
-        self.state = .failed("Camera access is off. Turn it on in Settings to answer with your face.")
+        self.state = .failed("Camera access is off. Turn it on in Settings to use nods and shakes.")
         return
       }
-      self.state = .failed("Face tracking stopped. Turn it off and on again.")
+      self.state = .failed("Face tracking stopped. Choose Tap only, then Nod or tap again.")
       // Someone who cannot touch the screen cannot turn it off and on again: try for them.
       guard self.wanted, self.retries < 3 else { return }
       self.retries += 1

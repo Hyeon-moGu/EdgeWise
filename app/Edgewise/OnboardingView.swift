@@ -11,7 +11,8 @@ struct OnboardingView: View {
   @State private var page: Int
   @State private var name = ""
   @State private var facts = ""
-  @State private var usesScanning = false
+  /// Nodding is the default where the face can be tracked; tapping still works with it.
+  @State private var usesScanning = FaceSwitch.isSupported
 
   private let pageCount = 4
   private var compact: Bool { sizeClass == .compact }
@@ -103,7 +104,7 @@ struct OnboardingView: View {
             .foregroundStyle(.secondary)
         }
       }
-      Text("For people who cannot speak, a conversation moves on before a reply can be typed. Edgewise keeps up with it for you.")
+      Text("If you cannot speak, a conversation moves on before you can type a reply. Edgewise helps you keep up.")
         .scaledFont(compact ? 18 : 22)
         .fixedSize(horizontal: false, vertical: true)
       VStack(alignment: .leading, spacing: 16) {
@@ -120,7 +121,7 @@ struct OnboardingView: View {
   private var privacy: some View {
     VStack(alignment: .leading, spacing: compact ? 18 : 26) {
       PageTitle(title: "On this device first",
-                subtitle: "Edgewise uses the cloud only when the on-device model cannot draft or you ask it to, says so on every set of replies from there, and lets you turn the cloud off.",
+                subtitle: "Edgewise uses the cloud only when the on-device model cannot draft a reply or when you ask for one of the things below. Each set of replies says where it was written, and you can turn the cloud off.",
                 compact: compact)
       VStack(alignment: .leading, spacing: 16) {
         StepRow(symbol: "lock.shield.fill", tint: Theme.tint(for: .yes),
@@ -130,10 +131,10 @@ struct OnboardingView: View {
                   : "Listening, and everything Edgewise remembers about you.")
         StepRow(symbol: "cloud.fill", tint: Theme.tint(for: .ask),
                 title: "In the cloud, only when needed",
-                detail: "Describing a photo you take, drafting again when you ask for different replies or type a word to build on, and when the on-device model cannot draft: then the last few lines of the conversation are sent. Facts kept on this device, and what you said from them, never are.")
+                detail: "Used to describe a photo you take, to draft again when you ask for different replies or type a word to build on, and when the on-device model cannot draft. The last few lines of the conversation are sent. Facts kept on this device, and replies drafted from them, are never sent.")
         StepRow(symbol: "list.bullet.rectangle.fill", tint: Theme.tint(for: .neither),
                 title: "See for yourself",
-                detail: "Memory shows every fact kept about you. Activity shows where your replies ran, and has the switch that turns the cloud off.")
+                detail: "Memory shows every fact kept about you. Its Activity tab shows where each set of replies was written and has the switch that turns the cloud off.")
       }
       Label(model.engine.onDeviceAvailable
         ? "This device has an on-device model."
@@ -148,7 +149,7 @@ struct OnboardingView: View {
   private var aboutYou: some View {
     VStack(alignment: .leading, spacing: compact ? 14 : 20) {
       PageTitle(title: "A few things about you",
-                subtitle: "Replies sound more like you when Edgewise knows a little. What you enter stays on this device unless you allow it to be shared.",
+                subtitle: "Replies sound more like you when Edgewise knows a little about you. What you enter stays on this device unless you let it go to the cloud.",
                 compact: compact)
       TextField("Your first name", text: $name)
         .font(.title3)
@@ -178,20 +179,21 @@ struct OnboardingView: View {
       PageTitle(title: "How will you choose replies?",
                 subtitle: "You can change this at any time under Access.",
                 compact: compact)
-      ChoiceCard(selected: !usesScanning, symbol: "hand.tap.fill",
-                 title: "Touch",
-                 detail: "Tap a reply and it is spoken aloud.") {
-        usesScanning = false
-      }
-      ChoiceCard(selected: usesScanning, symbol: "face.smiling",
-                 title: "Without touching",
-                 detail: "Nod for yes and shake for no. A single switch that taps the screen works too.") {
+      ChoiceCard(selected: usesScanning,
+                 symbol: FaceSwitch.isSupported ? "face.smiling" : "hand.point.up.left.fill",
+                 title: FaceSwitch.isSupported ? "Nod or tap" : "Scanning",
+                 detail: FaceSwitch.isSupported
+                   ? "Nod for yes, shake for no, or just tap a reply."
+                   : "Replies are highlighted one at a time. Tap anywhere to choose the highlighted one.") {
         usesScanning = true
       }
-      if usesScanning {
-        Text(FaceSwitch.isSupported
-          ? "Edgewise will ask to use the front camera. The image is analysed on this device and never saved. Choose between nodding and a tap under Access."
-          : "This device has no face-tracking camera, so replies are highlighted in turn and a tap anywhere picks one.")
+      ChoiceCard(selected: !usesScanning, symbol: "hand.tap.fill",
+                 title: "Tap only",
+                 detail: "Tap a reply to say it. Nods and shakes are ignored.") {
+        usesScanning = false
+      }
+      if usesScanning, FaceSwitch.isSupported {
+        Text("This uses the front camera. The image stays on this device and is never saved.")
           .font(.subheadline)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -225,7 +227,8 @@ struct OnboardingView: View {
 
   private func finish() {
     if page == 2 { saveProfile() }
-    if usesScanning { model.access.setEnabled(true) }
+    if usesScanning { model.access.setMethod(FaceSwitch.isSupported ? .nodShake : .tapScan) }
+    model.access.setEnabled(usesScanning)
     onFinish()
   }
 }

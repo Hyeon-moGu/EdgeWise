@@ -14,21 +14,12 @@ struct AccessView: View {
     NavigationStack {
       Form {
         Section {
-          Toggle("Choose without touching", isOn: Binding(
-            get: { access.isEnabled },
-            set: { access.setEnabled($0) }
-          ))
-        } footer: {
-          Text("For people who cannot touch the screen or keep their gaze on one spot. Touch and the Eye Tracking built into iPadOS keep working either way.")
-        }
-
-        Section {
           Picker("How you choose", selection: Binding(
-            get: { access.method },
-            set: { access.setMethod($0) }
+            get: { choice },
+            set: { choose($0) }
           )) {
-            ForEach(availableMethods) { method in
-              Text(method.title).tag(method)
+            ForEach(availableChoices) { choice in
+              Text(choice.title).tag(choice)
             }
           }
           .pickerStyle(.inline)
@@ -36,21 +27,21 @@ struct AccessView: View {
         } header: {
           Text("How you choose")
         } footer: {
-          Text(methodFooter)
+          Text(choiceFooter)
         }
 
-        if access.method.usesFace {
+        if choice == .nodOrTap {
           Section {
             SignalPractice(reading: faceSwitch.shown, faceVisible: faceSwitch.faceVisible,
                            recognised: access.lastRecognised)
           } header: {
             Text("Try it")
           } footer: {
-            Text("Make the signal and watch it being recognised. The camera image is analysed on this device and is never saved or sent anywhere.")
+            Text("Nod or shake your head and check that it is seen. The camera image is analysed on this device and is never saved or sent anywhere.")
           }
         }
 
-        if access.method == .nodShake {
+        if choice == .nodOrTap {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text(movementLabel)
@@ -62,11 +53,11 @@ struct AccessView: View {
           } header: {
             Text("Size of movement")
           } footer: {
-            Text("Move the slider to the right if only a small head movement is possible, and to the left if ordinary movements are being taken for signals.")
+            Text("Move the slider right if you can only move your head a little. Move it left if ordinary movements are being counted as nods or shakes.")
           }
         }
 
-        if access.method.usesFace {
+        if choice == .nodOrTap {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text(String(format: "%.1f seconds to take it back", access.confirmDelay))
@@ -78,11 +69,11 @@ struct AccessView: View {
           } header: {
             Text("Before it is said")
           } footer: {
-            Text("A reply is shown with a ring closing round it for this long before it is said. Make it longer if the opposite signal takes more time to make.")
+            Text("A ring closes around the reply for this long before it is said. Shake after a nod, or nod after a shake, to take it back. Make it longer if you need more time.")
           }
         }
 
-        if access.method.usesFace {
+        if choice == .nodOrTap {
           Section {
             Toggle("Offer a question to ask back", isOn: Binding(
               get: { access.offersQuestionBack },
@@ -91,13 +82,13 @@ struct AccessView: View {
           } header: {
             Text("After a yes or a no")
           } footer: {
-            Text("Once your answer is said, one question you could ask next is shown with “Say this too?”. \(access.method.yesName) says it, \(access.method.noName.lowercased()) passes. It is written on this device and does not always fit.")
+            Text("After your answer is said, Edgewise offers one question you could ask back. Nod to say it or shake to skip it. The question does not always fit.")
           }
         }
 
-        // Only scanning with a tap moves by itself; with nods and shakes nothing moves until
-        // the user does, so there is no speed to set.
-        if access.method == .tapScan {
+        // Only scanning moves by itself. With nods and shakes nothing moves until the user
+        // does, so there is no speed to set.
+        if choice == .scanning {
           Section {
             VStack(alignment: .leading, spacing: 8) {
               Text(String(format: "%.1f seconds on each item", access.interval))
@@ -119,7 +110,7 @@ struct AccessView: View {
         }
 
         Section {
-          LabeledContent("Speaking with", value: speaker.voiceName)
+          LabeledContent("Current voice", value: speaker.voiceName)
           Button("Use my Personal Voice") { speaker.requestPersonalVoice() }
         } header: {
           Text("Voice")
@@ -147,29 +138,59 @@ struct AccessView: View {
           Button("Done") { dismiss() }
         }
       }
-      .onAppear { access.setPractising(true) }
-      .onDisappear { access.setPractising(false) }
-      .onChange(of: access.method) { _, _ in
-        access.setPractising(false)
-        access.setPractising(true)
+    }
+  }
+
+  /// The three ways to choose. Nod or tap and Scanning turn hands-free choosing on.
+  private enum Choice: String, CaseIterable, Identifiable {
+    case nodOrTap, tapOnly, scanning
+
+    var id: String { rawValue }
+
+    var title: String {
+      switch self {
+      case .nodOrTap: "Nod or tap"
+      case .tapOnly: "Tap only"
+      case .scanning: "Scanning"
       }
     }
   }
 
-  /// Nodding needs the face-tracking camera; without it only the tap is offered.
-  private var availableMethods: [ScanAccess.Method] {
-    FaceSwitch.isSupported ? ScanAccess.Method.allCases : [.tapScan]
+  private var choice: Choice {
+    guard access.isEnabled else { return .tapOnly }
+    return access.method.usesFace ? .nodOrTap : .scanning
   }
 
-  private var methodFooter: String {
-    var text = access.method.explanation
-    if access.method.usesFace {
-      text += " Before anything is said, the reply is shown with a ring closing round it; the opposite signal takes it back. Take both yes and no back and the other replies are offered one at a time. Type and Look are left out, because a keyboard and the camera cannot be operated this way."
-    } else {
-      text += " Type and Look are left out, because a keyboard and the camera cannot be operated by scanning."
+  private func choose(_ choice: Choice) {
+    switch choice {
+    case .tapOnly:
+      access.setEnabled(false)
+    case .nodOrTap:
+      access.setMethod(.nodShake)
+      access.setEnabled(true)
+    case .scanning:
+      access.setMethod(.tapScan)
+      access.setEnabled(true)
+    }
+  }
+
+  /// Nodding needs a camera that can track the face.
+  private var availableChoices: [Choice] {
+    FaceSwitch.isSupported ? Choice.allCases : [.tapOnly, .scanning]
+  }
+
+  private var choiceFooter: String {
+    var text: String
+    switch choice {
+    case .nodOrTap:
+      text = "After a yes-or-no question, nod for yes or shake for no. For anything else, shake to move through the replies one at a time and nod to say the one on offer. Tapping still works."
+    case .tapOnly:
+      text = "Tap a reply to say it. Nods and shakes are ignored."
+    case .scanning:
+      text = "Replies and buttons are highlighted one at a time. Tap anywhere to choose the highlighted one. Type and Look are skipped."
     }
     if !FaceSwitch.isSupported {
-      text += " Nodding needs a device with a Face ID camera."
+      text += " This device cannot track a face, so nodding is not offered."
     }
     return text
   }

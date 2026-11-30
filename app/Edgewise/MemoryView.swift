@@ -118,7 +118,7 @@ struct MemoryView: View {
         Toggle("Learn from my conversations", isOn: $learns)
       } footer: {
         Text(onDeviceAvailable
-          ? "Facts are picked out by the on-device model, only from what you choose to say. Transcripts are never kept. Every new fact starts as device only; you choose which ones the cloud model may see."
+          ? "Facts are picked out by the on-device model, only from what you choose to say. Transcripts are never kept. Every new fact stays on this device until you allow it to go to the cloud."
           : "This device has no on-device model, so no facts are learned from conversations. Facts you add here are stored only on this device, and each starts as device only until you allow it.")
       }
 
@@ -174,7 +174,8 @@ struct MemoryView: View {
         if let summary = style.summary {
           Text(summary
             .replacingOccurrences(of: "How the user talks: ", with: "")
-            .replacingOccurrences(of: " Write replies the same way.", with: ""))
+            .replacingOccurrences(of: " Write replies the same way.", with: "")
+            .replacingOccurrences(of: "; ", with: ", "))
           Button("Forget how I talk", role: .destructive, action: onForgetStyle)
         } else {
           Text("Not enough yet. \(style.samples.count) of \(StyleProfile.minimumSamples) typed sentences so far.")
@@ -183,7 +184,7 @@ struct MemoryView: View {
       } header: {
         Text("How you talk")
       } footer: {
-        Text("Learned only from sentences you type with Type, so replies can be drafted your way. The sentences stay on this device; the cloud model is given the description above and never your words.")
+        Text("Learned only from sentences you type with Type, so replies can be drafted your way. The sentences stay on this device. The cloud model is given only the description above, never your words.")
       }
 
       Section {
@@ -275,10 +276,10 @@ struct MemoryView: View {
     if !onDeviceAvailable {
       return cloudAllowed
         ? "This device has no on-device model, so replies are drafted by Google's Gemini model: what is said on both sides and the facts you allowed are sent to it."
-        : "Off: nothing is sent to a cloud model. This device has no on-device model, so no replies can be drafted; saved phrases and typing still work."
+        : "Off: nothing is sent to a cloud model. This device has no on-device model, so no replies can be drafted. Saved phrases and typing still work."
     }
     return cloudAllowed
-      ? "On: replies are drafted on this device first. Google's Gemini model is asked when you choose Different replies, when you type a word or two for a reply, when you take a photo with Look, and when the on-device model cannot answer. It is sent the last few lines of the conversation and the facts you allowed; facts kept on this device are never sent. Each set of replies says where it was written and why."
+      ? "On: replies are drafted on this device first. Google's Gemini model is used when you ask for different replies, when you type a word or two for a reply, when you take a photo with Look, and when the on-device model cannot answer. It is sent the last few lines of the conversation and the facts you allowed. Facts kept on this device are never sent. Each set of replies says where it was written and why."
       : "Off: nothing is sent to a cloud model. If the on-device model cannot draft a reply you get quick phrases instead, and Look is unavailable."
   }
 

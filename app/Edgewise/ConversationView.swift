@@ -120,7 +120,7 @@ struct ConversationView: View {
       .overlay { tapSwitch }
   }
 
-  /// With "Tap anywhere", the whole screen is one switch: where the touch lands does not
+  /// With Scanning, the whole screen is one switch: where the touch lands does not
   /// matter, only when.
   @ViewBuilder
   private var tapSwitch: some View {
@@ -858,7 +858,7 @@ struct ConversationView: View {
     for action in rail {
       targets.append(ScanTarget(id: "rail-\(action.key)", run: action.run))
     }
-    // With "Tap anywhere" the whole screen is the switch, so the Access button cannot be
+    // With Scanning the whole screen is the switch, so the Access button cannot be
     // touched directly and has to be in the scan (last) for scanning to be turned off.
     if model.access.method == .tapScan {
       targets.append(ScanTarget(id: "bar-access") { sheet = .access })
@@ -965,7 +965,7 @@ struct ConversationView: View {
   /// One line saying what the two signals do right now.
   private var accessHint: String {
     let method = model.access.method
-    guard method.usesFace else { return "Scanning · \(method.title)" }
+    guard method.usesFace else { return "Tap anywhere to choose" }
     // Kept short: the top bar has room for about thirty characters beside the buttons.
     // How to stop it is written on the tile itself, where the user is looking.
     if model.access.pendingID != nil { return "Saying it" }

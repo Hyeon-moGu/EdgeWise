@@ -8,7 +8,7 @@ import Foundation
 /// reply; otherwise one reply is offered at a time, and nothing moves until the user does.
 /// `FaceSignalProcessor` holds the logic; this class connects it to camera, settings and screen.
 ///
-/// Tap anywhere: single-switch scanning, where a tap picks the highlighted item.
+/// Scanning: single-switch scanning, where a tap anywhere picks the highlighted item.
 @MainActor
 final class ScanAccess: ObservableObject {
   enum Method: String, CaseIterable, Identifiable {
@@ -19,7 +19,7 @@ final class ScanAccess: ObservableObject {
     var title: String {
       switch self {
       case .nodShake: "Nod and shake"
-      case .tapScan: "Tap anywhere"
+      case .tapScan: "Scanning"
       }
     }
 
@@ -40,15 +40,6 @@ final class ScanAccess: ObservableObject {
       case .tapScan: ""
       }
     }
-
-    var explanation: String {
-      switch self {
-      case .nodShake:
-        "A nod means yes and a shake means no. If you were asked a yes-or-no question, a nod says the YES reply and a shake says the NO reply. Otherwise one reply at a time asks “Say this?”: nod to say it, or shake for the next one. Nothing moves until you do. After the replies comes None of these, which opens other replies, a way to ask for a yes-or-no question, your phrases and Help. To say something new of your own, someone needs to open Type for you."
-      case .tapScan:
-        "The replies and buttons are highlighted one after another. Touch the screen anywhere when the one you want is highlighted; where you touch does not matter."
-      }
-    }
   }
 
   /// A signal that was just recognised, for the practice screen.
@@ -66,7 +57,7 @@ final class ScanAccess: ObservableObject {
 
   @Published private(set) var isEnabled = false
   @Published private(set) var method: Method
-  /// Seconds each item stays highlighted (Tap anywhere).
+  /// Seconds each item stays highlighted (Scanning).
   @Published private(set) var interval: Double
   /// How small a head movement counts, 0 (only large ones) to 1 (very small ones).
   @Published private(set) var sensitivity: Double
@@ -103,8 +94,6 @@ final class ScanAccess: ObservableObject {
 
   private var targets = GestureSelection.Targets()
   private var paused = false
-  /// True while the settings screen is open, so the signals can be tried with choosing off.
-  private var practising = false
   private var processor = FaceSignalProcessor()
   /// Taps before this are ignored: they were aimed at what was highlighted a moment before.
   private var tapGuardUntil = Date.distantPast
@@ -147,7 +136,7 @@ final class ScanAccess: ObservableObject {
         switch state {
         case let .failed(message): self?.problem = message
         case .unsupported:
-          self?.problem = "This device has no face-tracking camera. Use Tap anywhere instead."
+          self?.problem = "This device cannot track a face. Use Scanning instead."
         case .off, .running: self?.problem = nil
         }
       }
@@ -205,13 +194,6 @@ final class ScanAccess: ObservableObject {
     return degrees * .pi / 180
   }
 
-  /// Keeps the camera on while settings are open, so signals can be tried with choosing off.
-  func setPractising(_ value: Bool) {
-    guard practising != value else { return }
-    practising = value
-    applyMethod()
-  }
-
   private var usesSignals: Bool { isEnabled && method.usesFace }
 
   private func applyMethod() {
@@ -225,9 +207,9 @@ final class ScanAccess: ObservableObject {
     answersDirectly = false
     faceTooSteep = false
     if usesSignals { processor.setTargets(targets) }
-    if method.usesFace, isEnabled || practising {
+    if usesSignals {
       faceSwitch.start()
-      needsFace = isEnabled && !faceSwitch.faceVisible
+      needsFace = !faceSwitch.faceVisible
     } else {
       faceSwitch.stop()
       needsFace = false
