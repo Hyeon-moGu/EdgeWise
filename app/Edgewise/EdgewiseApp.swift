@@ -9,6 +9,7 @@ struct EdgewiseApp: App {
   init() {
     // App Check is enforced for Firebase AI Logic. Debug builds use the debug provider, whose
     // token (printed on first launch) must be registered in the Firebase console per device.
+    // Release builds attest with App Attest.
     #if DEBUG
       AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
       Snapshot.listenForCaptureRequests()
@@ -19,6 +20,8 @@ struct EdgewiseApp: App {
       if arguments.contains("-partnerscript") || arguments.contains("-live") {
         UserDefaults.standard.set(true, forKey: "hasOnboarded")
       }
+    #else
+      AppCheck.setAppCheckProviderFactory(AppAttestProviderFactory())
     #endif
     FirebaseApp.configure()
   }
@@ -80,5 +83,11 @@ struct EdgewiseApp: App {
           await AppConfig.shared.refresh()
         }
     }
+  }
+}
+
+private final class AppAttestProviderFactory: NSObject, AppCheckProviderFactory {
+  func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
+    AppAttestProvider(app: app)
   }
 }

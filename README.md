@@ -14,7 +14,7 @@ and says the one you pick with a nod.
 ![Cloud: Gemini](https://img.shields.io/badge/cloud-Gemini-4285F4?logo=googlegemini&logoColor=white)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2EA44F)](LICENSE)
 
-**[Demo video (2:56)](https://youtu.be/Msm2glQXa3c)** · [Why](#why) · [How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
+**[Demo video (2:56)](https://youtu.be/Msm2glQXa3c)** · **[TestFlight](https://testflight.apple.com/join/pQHW3c88)** · [Why](#why) · [How it works](#how-it-works) · [Hybrid inference](#hybrid-inference) · [Architecture](#architecture) · [Getting started](#getting-started) · [Testing](#testing)
 
 </div>
 
@@ -215,8 +215,8 @@ for try await snapshot in session.streamResponse(to: prompt) {
   `@Generable` structured output from Gemini.
 - **Remote Config** supplies the Gemini model name, the drafting instructions and the
   end-of-turn pause, so they change without an app update.
-- **App Check:** the debug provider is installed in Debug builds before
-  `FirebaseApp.configure()`.
+- **App Check:** installed before `FirebaseApp.configure()`: App Attest in Release builds,
+  including the TestFlight build, and the debug provider in Debug builds.
 
 | Remote Config key | Default | Changes |
 |---|---|---|
@@ -265,6 +265,8 @@ app/
 │   │   LocalFiles.swift               files kept on the device
 │   ├── Models.swift                   photo reply schema, Activity events
 │   ├── Assets.xcassets                app icon and colours
+│   ├── Edgewise.entitlements          App Attest, Release builds only
+│   ├── PrivacyInfo.xcprivacy          privacy manifest
 │   ├── ConversationViewModel+Debug.swift, EvaluationRun.swift
 │   │                                  scripted runs, Debug only
 │   └── Snapshot.swift                 scripted runs, remote test commands and screen
@@ -309,6 +311,9 @@ Design notes:
   set answers take their tiles before the model writes.
 
 ## Getting started
+
+**Without building:** install the [TestFlight build](https://testflight.apple.com/join/pQHW3c88)
+on an iPad with iPadOS 26 or later and Apple Intelligence turned on, then continue from step 6.
 
 **Requirements**
 

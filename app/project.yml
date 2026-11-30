@@ -44,5 +44,10 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Listens to the person you are talking with so replies can be suggested. Speech is turned into text on this device and the audio is not stored."
         INFOPLIST_KEY_NSCameraUsageDescription: "Used for two things you turn on yourself. Look: a photo of what is in front of you is sent to Google's Gemini model to be described. Face gestures: the front camera is analysed on this device to detect your select signal. Nothing is stored."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Turns the other person's speech into text on this device."
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: N3MLWMGLS8
+      configs:
+        # App Attest only in Release, so a Debug build signs with any team.
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Edgewise/Edgewise.entitlements
